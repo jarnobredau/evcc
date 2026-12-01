@@ -11,6 +11,7 @@ const (
 	Charger           = "charger"          // charger ref
 	Meter             = "meter"            // meter ref
 	TempSensor        = "tempSensor"       // temp sensor ref
+	Tariff            = "tariff"           // grid tariff ref overriding the site grid tariff
 	Circuit           = "circuit"          // circuit ref
 	DefaultVehicle    = "vehicle"          // default vehicle ref
 	Priority          = "priority"         // priority

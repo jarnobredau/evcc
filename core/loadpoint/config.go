@@ -16,6 +16,7 @@ type StaticConfig struct {
 	Circuit    string `json:"circuit,omitempty"`
 	Vehicle    string `json:"vehicle,omitempty"`
 	TempSensor string `json:"tempSensor,omitempty"`
+	Tariff     string `json:"tariff,omitempty"`
 }
 
 type DynamicConfig struct {

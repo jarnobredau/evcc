@@ -620,6 +620,8 @@
       "save": "Speichern",
       "solarShareReset": "Schwellwerte entfernen",
       "solarTitle": "PV-Überschussverhalten",
+      "tariffHelp": "Eigener Preis für Netzstrom dieses Ladepunkts, z. B. Wärmepumpentarif. Solar- und Batteriestrom versorgen zuerst das Haus. Leer: Netztarif der Anlage.",
+      "tariffLabel": "Netztarif",
       "temperatureRangeHelp": "Anzeigebereich für den Temperaturbalken. Beeinflusst die Regelung nicht.",
       "temperatureRangeTitle": "Temperaturbereich",
       "tempSensorHelp": "Externer Sensor. Ersetzt die vom Gerät gemeldete Temperatur.",

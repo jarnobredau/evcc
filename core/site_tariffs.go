@@ -8,9 +8,11 @@ import (
 
 	"github.com/evcc-io/evcc/api"
 	"github.com/evcc-io/evcc/core/keys"
+	"github.com/evcc-io/evcc/core/loadpoint"
 	"github.com/evcc-io/evcc/core/metrics"
 	"github.com/evcc-io/evcc/tariff"
 	"github.com/evcc-io/evcc/util"
+	"github.com/evcc-io/evcc/util/config"
 	"github.com/jinzhu/now"
 	"github.com/samber/lo"
 )
@@ -87,16 +89,63 @@ func (site *Site) greenShare(powerFrom float64, powerTo float64) float64 {
 }
 
 // effectivePrice calculates the real energy price based on self-produced and grid-imported energy.
-func (site *Site) effectivePrice(greenShare float64) *float64 {
-	if grid, err := tariff.Now(site.GetTariff(api.TariffUsageGrid)); err == nil {
-		feedin, err := tariff.Now(site.GetTariff(api.TariffUsageFeedIn))
-		if err != nil {
-			feedin = 0
-		}
-		effPrice := grid*(1-greenShare) + feedin*greenShare
-		return &effPrice
+func (site *Site) effectivePrice(grid api.Tariff, greenShare float64) *float64 {
+	price, err := tariff.Now(grid)
+	if err != nil {
+		return nil
 	}
-	return nil
+	return site.mixedPrice(price, greenShare)
+}
+
+// mixedPrice blends the grid price with the feed-in price as opportunity cost of self-produced energy
+func (site *Site) mixedPrice(grid, greenShare float64) *float64 {
+	feedin, err := tariff.Now(site.GetTariff(api.TariffUsageFeedIn))
+	if err != nil {
+		feedin = 0
+	}
+	effPrice := grid*(1-greenShare) + feedin*greenShare
+	return &effPrice
+}
+
+// loadpointGridTariff returns the loadpoint's own grid tariff, or the site grid tariff if none is set.
+// Loadpoints are configured before tariffs, hence the reference is resolved on use.
+func (site *Site) loadpointGridTariff(lp loadpoint.API) api.Tariff {
+	if ref := lp.GetTariffRef(); ref != "" {
+		dev, err := config.Tariffs().ByName(ref)
+		if err == nil && dev.Instance() != nil {
+			return dev.Instance()
+		}
+		site.log.DEBUG.Printf("loadpoint tariff %s not available, using grid tariff", ref)
+	}
+	return site.GetTariff(api.TariffUsageGrid)
+}
+
+// loadpointsGridPrice returns the current grid price of all loadpoints, weighted by their charge power.
+// Without charging, all loadpoints weigh the same.
+func (site *Site) loadpointsGridPrice() (float64, bool) {
+	var sum, weights, plainSum float64
+	var count int
+
+	for _, lp := range site.activeLoadpoints() {
+		price, err := tariff.Now(site.loadpointGridTariff(lp))
+		if err != nil {
+			continue
+		}
+		power := max(0, lp.GetChargePower())
+		sum += price * power
+		weights += power
+		plainSum += price
+		count++
+	}
+
+	switch {
+	case weights > 0:
+		return sum / weights, true
+	case count > 0:
+		return plainSum / float64(count), true
+	default:
+		return 0, false
+	}
 }
 
 // effectiveCo2 calculates the amount of emitted co2 based on self-produced and grid-imported energy.
@@ -127,14 +176,14 @@ func (site *Site) publishTariffs(greenShareHome float64, greenShareLoadpoints fl
 	if v, err := tariff.Now(site.GetTariff(api.TariffUsageTemperature)); err == nil {
 		site.publish(keys.TariffTemperature, v)
 	}
-	if v := site.effectivePrice(greenShareHome); v != nil {
+	if v := site.effectivePrice(site.GetTariff(api.TariffUsageGrid), greenShareHome); v != nil {
 		site.publish(keys.TariffPriceHome, v)
 	}
 	if v := site.effectiveCo2(greenShareHome); v != nil {
 		site.publish(keys.TariffCo2Home, v)
 	}
-	if v := site.effectivePrice(greenShareLoadpoints); v != nil {
-		site.publish(keys.TariffPriceLoadpoints, v)
+	if price, ok := site.loadpointsGridPrice(); ok {
+		site.publish(keys.TariffPriceLoadpoints, site.mixedPrice(price, greenShareLoadpoints))
 	}
 	if v := site.effectiveCo2(greenShareLoadpoints); v != nil {
 		site.publish(keys.TariffCo2Loadpoints, v)

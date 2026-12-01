@@ -152,6 +152,22 @@
 							/>
 						</FormRow>
 
+						<FormRow
+							v-if="showTariff"
+							id="loadpointParamTariff"
+							:label="$t('config.loadpoint.tariffLabel')"
+							:help="$t('config.loadpoint.tariffHelp')"
+							optional
+						>
+							<PropertyField
+								id="loadpointParamTariff"
+								v-model="values.tariff"
+								type="Choice"
+								class="w-100"
+								:choice="tariffOptions"
+							/>
+						</FormRow>
+
 						<h6>{{ $t("config.loadpoint.solarTitle") }}</h6>
 
 						<FormRow
@@ -672,6 +688,7 @@ const defaultValues = {
 	circuit: "",
 	meter: "",
 	tempSensor: "",
+	tariff: "",
 } as ConfigLoadpoint;
 
 export default {
@@ -703,6 +720,10 @@ export default {
 		voltage: Number,
 		gridConnection: String as PropType<GRID_CONNECTION>,
 		temperatureTariffConfigured: Boolean,
+		tariffOptions: {
+			type: Array as PropType<{ key: string; name: string }[]>,
+			default: () => [],
+		},
 	},
 	emits: ["changed", "dismissed", "disable"],
 	data() {
@@ -944,6 +965,9 @@ export default {
 				{ value: 1, name: this.$t("config.loadpoint.phases1p") },
 				{ value: 3, name: this.$t("config.loadpoint.phases3p") },
 			];
+		},
+		showTariff(): boolean {
+			return this.tariffOptions.length > 0 || !!this.values.tariff;
 		},
 		defaultModeOptions(): { key: CHARGE_MODE; name: string }[] {
 			// empty option is provided by PropertyField placeholder

@@ -1451,7 +1451,7 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 	if lp != nil {
 		lp.Update(
 			site.loadpointSitePower(lp, res), state.battery.Power, consumption, feedin, res.batteryBuffered, res.batteryStart,
-			greenShareLoadpoints, site.effectivePrice(greenShareLoadpoints), site.effectiveCo2(greenShareLoadpoints),
+			greenShareLoadpoints, site.effectivePrice(site.loadpointGridTariff(lp), greenShareLoadpoints), site.effectiveCo2(greenShareLoadpoints),
 			site.dimState,
 		)
 	}

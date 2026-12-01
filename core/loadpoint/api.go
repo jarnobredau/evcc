@@ -54,6 +54,10 @@ type API interface {
 	GetTempSensorRef() string
 	// SetTempSensorRef sets the loadpoint temp sensor
 	SetTempSensorRef(string)
+	// GetTariffRef returns the loadpoint grid tariff, empty if the site grid tariff applies
+	GetTariffRef() string
+	// SetTariffRef sets the loadpoint grid tariff
+	SetTariffRef(string)
 	// GetCircuitRef returns the loadpoint circuit
 	GetCircuitRef() string
 	// SetCircuitRef sets the loadpoint circuit
