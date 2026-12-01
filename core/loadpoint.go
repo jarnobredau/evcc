@@ -103,6 +103,7 @@ type Loadpoint struct {
 	VehicleRef    string `mapstructure:"vehicle"`    // Vehicle reference
 	MeterRef      string `mapstructure:"meter"`      // Charge meter reference
 	TempSensorRef string `mapstructure:"tempSensor"` // Temp sensor reference (heating devices)
+	TariffRef     string `mapstructure:"tariff"`     // Grid tariff reference overriding the site grid tariff
 
 	Soc             loadpoint.SocConfig
 	Enable, Disable loadpoint.ThresholdConfig

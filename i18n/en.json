@@ -620,6 +620,8 @@
       "save": "Save",
       "solarShareReset": "Remove thresholds",
       "solarTitle": "Solar surplus behaviour",
+      "tariffHelp": "Own price for grid energy of this loadpoint, e.g. a heat pump tariff. Solar and battery supply the house first. Empty: site grid tariff.",
+      "tariffLabel": "Grid tariff",
       "temperatureRangeHelp": "Display range for the temperature bar. Does not affect control.",
       "temperatureRangeTitle": "Temperature range",
       "tempSensorHelp": "External sensor. Replaces the temperature reported by the device.",

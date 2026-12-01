@@ -568,6 +568,7 @@ export interface ConfigLoadpoint {
   charger: string;
   meter: string;
   tempSensor: string;
+  tariff?: string;
   vehicle: string;
   title: string;
   defaultMode: string;

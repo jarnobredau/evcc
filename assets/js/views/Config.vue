@@ -537,6 +537,7 @@
 					:voltage="voltage"
 					:gridConnection="gridConnection"
 					:temperatureTariffConfigured="temperatureTariffConfigured"
+					:tariffOptions="loadpointTariffOptions"
 					@changed="loadpointChanged"
 					@dismissed="loadpointDismissed"
 					@disable="({ id, disable }) => handleDisable('loadpoint', id, disable)"
@@ -1182,6 +1183,30 @@ export default defineComponent({
 		temperatureTariff() {
 			const name = this.tariffRefs?.temperature;
 			return name ? this.tariffs.find((t) => t.name === name) : null;
+		},
+		// price tariffs without a site role, selectable as a loadpoint's own grid tariff
+		loadpointTariffOptions(): { key: string; name: string }[] {
+			const refs = this.tariffRefs;
+			const used = [
+				refs.grid,
+				refs.feedIn,
+				refs.co2,
+				refs.planner,
+				refs.temperature,
+				...refs.solar,
+			];
+			return this.tariffs
+				.filter((t) => !used.includes(t.name))
+				.map((t) => {
+					const price = t.config?.price;
+					const label = t.deviceTitle || t.config?.template || t.name;
+					return {
+						key: t.name,
+						name: price
+							? `${label} · ${this.fmtPricePerKWh(Number(price), this.currency)}`
+							: label,
+					};
+				});
 		},
 		temperatureTariffConfigured(): boolean {
 			return this.tariffsYamlVisible

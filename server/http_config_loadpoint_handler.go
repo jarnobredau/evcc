@@ -25,6 +25,7 @@ func getLoadpointStaticConfig(lp loadpoint.API) loadpoint.StaticConfig {
 		Circuit:    lp.GetCircuitRef(),
 		Vehicle:    lp.GetDefaultVehicleRef(),
 		TempSensor: lp.GetTempSensorRef(),
+		Tariff:     lp.GetTariffRef(),
 	}
 }
 
