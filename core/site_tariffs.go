@@ -108,16 +108,25 @@ func (site *Site) mixedPrice(grid, greenShare float64) *float64 {
 }
 
 // loadpointGridTariff returns the loadpoint's own grid tariff, or the site grid tariff if none is set.
-// Loadpoints are configured before tariffs, hence the reference is resolved on use.
 func (site *Site) loadpointGridTariff(lp loadpoint.API) api.Tariff {
-	if ref := lp.GetTariffRef(); ref != "" {
-		dev, err := config.Tariffs().ByName(ref)
-		if err == nil && dev.Instance() != nil {
-			return dev.Instance()
-		}
-		site.log.DEBUG.Printf("loadpoint tariff %s not available, using grid tariff", ref)
+	if t := site.ownGridTariff(lp); t != nil {
+		return t
 	}
 	return site.GetTariff(api.TariffUsageGrid)
+}
+
+// ownGridTariff returns the loadpoint's own grid tariff, nil if none is set or available.
+// Loadpoints are configured before tariffs, hence the reference is resolved on use.
+func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
+	ref := lp.GetTariffRef()
+	if ref == "" {
+		return nil
+	}
+	if dev, err := config.Tariffs().ByName(ref); err == nil && dev.Instance() != nil {
+		return dev.Instance()
+	}
+	site.log.DEBUG.Printf("loadpoint tariff %s not available, using grid tariff", ref)
+	return nil
 }
 
 // loadpointsGridPrice returns the current grid price of all loadpoints, weighted by their charge power.
@@ -241,6 +250,17 @@ func (site *Site) persistTariffs() {
 		value(api.TariffUsageTemperature),
 	); err != nil {
 		site.log.ERROR.Printf("persist tariffs: %v", err)
+	}
+
+	for _, lp := range site.activeLoadpoints() {
+		if lp.chargeEnergy == nil {
+			continue
+		}
+		if r, err := tariff.At(site.ownGridTariff(lp), slot); err == nil {
+			if err := lp.chargeEnergy.PersistGridTariff(slot, r.Value); err != nil {
+				site.log.ERROR.Printf("persist loadpoint tariff: %v", err)
+			}
+		}
 	}
 }
 
