@@ -107,6 +107,8 @@ type Site struct {
 
 	loadpoints  []*Loadpoint             // Loadpoints
 	tariffs     *tariff.Tariffs          // Tariffs
+	missingMu   sync.Mutex               // guards missing
+	missing     map[string]bool          // loadpoint tariff refs reported as unavailable
 	coordinator *coordinator.Coordinator // Vehicles
 	prioritizer *prioritizer.Prioritizer // Power budgets
 	stats       *Stats                   // Stats

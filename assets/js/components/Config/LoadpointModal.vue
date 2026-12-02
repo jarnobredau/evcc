@@ -153,19 +153,33 @@
 						</FormRow>
 
 						<FormRow
-							v-if="showTariff"
 							id="loadpointParamTariff"
 							:label="$t('config.loadpoint.tariffLabel')"
 							:help="$t('config.loadpoint.tariffHelp')"
 							optional
 						>
 							<PropertyField
+								v-if="hasTariffChoice"
 								id="loadpointParamTariff"
 								v-model="values.tariff"
 								type="Choice"
 								class="w-100"
 								:choice="tariffOptions"
 							/>
+							<button
+								v-if="!values.tariff"
+								type="button"
+								class="d-flex btn btn-sm btn-outline-secondary border-0 align-items-center gap-2 evcc-gray"
+								:class="{ 'mt-2': hasTariffChoice }"
+								tabindex="0"
+								@click="addTariff"
+							>
+								<shopicon-regular-plus
+									size="s"
+									class="flex-shrink-0"
+								></shopicon-regular-plus>
+								{{ $t("config.loadpoint.addTariff") }}
+							</button>
 						</FormRow>
 
 						<h6>{{ $t("config.loadpoint.solarTitle") }}</h6>
@@ -736,6 +750,8 @@ export default {
 			autoCreate: false,
 			autoCreateInProgress: false,
 			tab: "solar",
+			// tariffs created in this dialog, removed again unless saved as the loadpoint's tariff
+			createdTariffs: [] as string[],
 		};
 	},
 	computed: {
@@ -966,7 +982,7 @@ export default {
 				{ value: 3, name: this.$t("config.loadpoint.phases3p") },
 			];
 		},
-		showTariff(): boolean {
+		hasTariffChoice(): boolean {
 			return this.tariffOptions.length > 0 || !!this.values.tariff;
 		},
 		defaultModeOptions(): { key: CHARGE_MODE; name: string }[] {
@@ -1051,6 +1067,7 @@ export default {
 			this.autoCreate = false;
 			this.autoCreateInProgress = false;
 			this.thresholdsExpanded = false;
+			this.createdTariffs = [];
 			this.updatePhases();
 			this.rebaseline();
 		},
@@ -1078,6 +1095,7 @@ export default {
 			try {
 				const values = deepClone(this.values);
 				await api.put(`config/loadpoints/${this.id}`, values);
+				await this.removeCreatedTariffs(values.tariff);
 				this.emitChanged("updated");
 			} catch (e) {
 				handleError(e, "update failed");
@@ -1087,6 +1105,7 @@ export default {
 		async remove() {
 			try {
 				await api.delete(`config/loadpoints/${this.id}`);
+				await this.removeCreatedTariffs();
 				this.emitChanged("removed");
 			} catch (e) {
 				console.error(e);
@@ -1131,6 +1150,11 @@ export default {
 			this.isModalVisible = false;
 		},
 		async onDismiss() {
+			const tariffsRemoved = this.createdTariffs.length > 0;
+			if (this.createdTariffs.includes(this.values.tariff || "")) {
+				this.values.tariff = JSON.parse(this.baseline).tariff || "";
+			}
+			await this.removeCreatedTariffs();
 			// closeModal already cleared the route id, so check values.id, not isNew
 			if (!this.values.id && !this.autoCreate) {
 				await this.cleanupDevice("charger", this.values.charger, this.chargers);
@@ -1140,6 +1164,7 @@ export default {
 				this.reset();
 				return;
 			}
+			if (tariffsRemoved) this.$emit("dismissed");
 			// keep values so reopening the same loadpoint stays populated
 			this.autoCreate = false;
 			this.autoCreateInProgress = false;
@@ -1171,6 +1196,25 @@ export default {
 		},
 		addTemperatureTariff() {
 			openModal("tariff", { type: "temperature" });
+		},
+		async addTariff() {
+			const result = await openModal("tariff", { type: "loadpoint" });
+			if (result.action === "added" && result.name) {
+				this.createdTariffs.push(result.name);
+				this.values.tariff = result.name;
+			}
+		},
+		// loadpoint tariffs only load while referenced, an unsaved one would linger invisibly
+		async removeCreatedTariffs(keep?: string) {
+			const names = this.createdTariffs.filter((name) => name !== keep);
+			this.createdTariffs = [];
+			for (const name of names) {
+				try {
+					await createDeviceUtils("tariff").remove(parseInt(name.slice(3)));
+				} catch (e) {
+					console.error(e);
+				}
+			}
 		},
 		async editMeter() {
 			const meter = this.meters.find((m) => m.name === this.values.meter);

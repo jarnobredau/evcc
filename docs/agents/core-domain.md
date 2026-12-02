@@ -131,6 +131,15 @@ effectivePrice = gridPrice * (1 - greenShare) + feedInPrice * greenShare
 
 Types: `TariffUsageGrid`, `TariffUsageFeedIn`, `TariffUsageCo2`, `TariffUsagePlanner`, `TariffUsageSolar`
 
+### Loadpoint grid tariff
+
+A loadpoint can reference its own grid import tariff (`tariff`, e.g. a heat pump tariff), falling back to the site grid tariff.
+
+- **Metering**: the site grid meter measures at the grid connection (Z1), as evcc requires anyway. The loadpoint sits before the house meter (Z2) of a meter cascade and is billed as Z1 minus Z2. PV and battery serve the house first, the loadpoint gets their surplus and pays its own price for its grid share. Not modeled: mixed levels, i.e. own-tariff loadpoints before Z2 next to loadpoints behind Z2 (all loadpoints share one green share).
+- **Scope**: accounting only. Session cost, live price (`tariffPriceLoadpoints`: charge-power weighted, site grid price while nothing charges) and the energy page use it. Planner, smart cost limit and optimizer still use the site tariffs.
+- **Lifecycle**: the ref is part of the dynamic config and resolved on use, so it applies without restart (loadpoints are configured before tariffs). Unreferenced db tariffs are not loaded at startup, so the UI creates such tariffs only from the loadpoint dialog, deletes them again on cancel, and deletes them with the loadpoint unless the site or another loadpoint uses them. Deleting a tariff clears loadpoint refs.
+- **Code**: `core/site_tariffs.go` (`loadpointGridTariff`, `loadpointsGridPrice`, `persistTariffs`), `core/metrics/tariffs_loadpoint.go`.
+
 ### Smart Features
 - **Cheap-tariff override** — rate below threshold -> fast charge
 - **Smart feed-in** — feed-in rate above threshold -> prioritize export

@@ -16,7 +16,6 @@ type StaticConfig struct {
 	Circuit    string `json:"circuit,omitempty"`
 	Vehicle    string `json:"vehicle,omitempty"`
 	TempSensor string `json:"tempSensor,omitempty"`
-	Tariff     string `json:"tariff,omitempty"`
 }
 
 type DynamicConfig struct {
@@ -32,6 +31,7 @@ type DynamicConfig struct {
 	SmartFeedInPriorityLimit *float64  `json:"smartFeedInPriorityLimit"`
 	SolarShare               float64   `json:"solarShare"`
 	DemandPredictor          string    `json:"demandPredictor,omitempty"`
+	Tariff                   string    `json:"tariff,omitempty"` // resolved on use, applies without restart
 	PlanEnergy               float64   `json:"planEnergy"`
 	PlanTime                 time.Time `json:"planTime"`
 	PlanPrecondition_        int64     `json:"planPrecondition" mapstructure:"planPrecondition"` // TODO deprecated, keep for compatibility
@@ -83,6 +83,7 @@ func (payload DynamicConfig) Apply(lp API) error {
 	)
 	lp.SetSolarShare(payload.SolarShare)
 	lp.SetDemandPredictor(payload.DemandPredictor)
+	lp.SetTariffRef(payload.Tariff)
 
 	lp.SetThresholds(payload.Thresholds)
 	lp.SetPlanEnergy(payload.PlanTime, payload.PlanEnergy)

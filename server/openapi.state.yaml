@@ -149,7 +149,7 @@ components:
           description: Current energy price of home consumption per kWh, taking the green energy share into account.
           type: number
         tariffPriceLoadpoints:
-          description: Current energy price of charging per kWh, taking the green energy share into account.
+          description: Current energy price of charging and heating per kWh, taking the green energy share into account. Charging points and heaters with their own grid import tariff are weighted by power, the site grid price applies while none is running.
           type: number
         tariffCo2Home:
           description: Current CO₂ emissions of home consumption in g/kWh, taking the green energy share into account.

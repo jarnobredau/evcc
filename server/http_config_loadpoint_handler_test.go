@@ -7,8 +7,11 @@ import (
 	"testing"
 
 	"github.com/evcc-io/evcc/api"
+	"github.com/evcc-io/evcc/api/globalconfig"
+	"github.com/evcc-io/evcc/core/keys"
 	"github.com/evcc-io/evcc/core/loadpoint"
 	"github.com/evcc-io/evcc/db"
+	"github.com/evcc-io/evcc/db/settings"
 	"github.com/evcc-io/evcc/util/config"
 	"github.com/evcc-io/evcc/util/templates"
 	"github.com/gorilla/mux"
@@ -94,6 +97,7 @@ func TestDeleteLoadpointCascadesChargerRefs(t *testing.T) {
 	lp.EXPECT().GetChargerRef().Return(config.NameForID(charger.ID)).AnyTimes()
 	lp.EXPECT().GetMeterRef().Return("").AnyTimes()
 	lp.EXPECT().GetTempSensorRef().Return("").AnyTimes()
+	lp.EXPECT().GetTariffRef().Return("").AnyTimes()
 	lp.EXPECT().SetChargerRef("").AnyTimes()
 	require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&lpConf, lp)))
 
@@ -106,5 +110,64 @@ func TestDeleteLoadpointCascadesChargerRefs(t *testing.T) {
 	for _, id := range []int{charger.ID, relay.ID} {
 		_, err := config.Chargers().ByName(config.NameForID(id))
 		assert.ErrorIs(t, err, config.ErrNotFound)
+	}
+}
+
+// deleting a loadpoint deletes its own tariff unless the site or another loadpoint still uses it
+func TestDeleteLoadpointOwnTariff(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		shared  bool // another loadpoint references the tariff
+		site    bool // the site uses the tariff as grid tariff
+		deleted bool
+	}{
+		{"own", false, false, true},
+		{"shared with loadpoint", true, false, false},
+		{"site grid tariff", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+			config.Reset()
+			t.Cleanup(func() { _ = settings.Delete(keys.TariffRefs) })
+
+			tariff, err := config.AddConfig(templates.Tariff, map[string]any{"template": "fixed", "price": 0.23}, config.WithProperties(config.Properties{Type: "template"}))
+			require.NoError(t, err)
+			require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&tariff, nil)))
+			ref := config.NameForID(tariff.ID)
+
+			if tc.site {
+				require.NoError(t, settings.SetJson(keys.TariffRefs, globalconfig.TariffRefs{Grid: ref}))
+			}
+
+			addLoadpoint := func(title string) config.Config {
+				conf, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": title, "tariff": ref})
+				require.NoError(t, err)
+				lp := loadpoint.NewMockAPI(gomock.NewController(t))
+				lp.EXPECT().GetChargerRef().Return("").AnyTimes()
+				lp.EXPECT().GetMeterRef().Return("").AnyTimes()
+				lp.EXPECT().GetTempSensorRef().Return("").AnyTimes()
+				lp.EXPECT().GetTariffRef().Return(ref).AnyTimes()
+				require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&conf, lp)))
+				return conf
+			}
+
+			lpConf := addLoadpoint("Heat pump")
+			if tc.shared {
+				addLoadpoint("Garage")
+			}
+
+			req := httptest.NewRequest(http.MethodDelete, "/", nil)
+			req = mux.SetURLVars(req, map[string]string{"id": strconv.Itoa(lpConf.ID)})
+			rec := httptest.NewRecorder()
+			deleteLoadpointHandler(deleteCircuitTestSite{})(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			_, err = config.Tariffs().ByName(ref)
+			if tc.deleted {
+				assert.ErrorIs(t, err, config.ErrNotFound)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
 	}
 }
