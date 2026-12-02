@@ -18,8 +18,8 @@
 					v-bind="loadpoint"
 					data-testid="loadpoint"
 					:vehicles="vehicles"
-					:smartCostType="smartCostType"
-					:smartCostAvailable="smartCostAvailable"
+					:smartCostType="smartCostTypeOf(loadpoint)"
+					:smartCostAvailable="smartCostAvailableOf(loadpoint)"
 					:smartFeedInPriorityAvailable="smartFeedInPriorityAvailable"
 					:tariffGrid="tariffGrid"
 					:tariffCo2="tariffCo2"
@@ -32,7 +32,7 @@
 					:batteryConfigured="batteryConfigured"
 					:batterySoc="batterySoc"
 					:batteryMode="batteryMode"
-					:forecast="forecast"
+					:forecast="forecastOf(loadpoint)"
 					class="h-100"
 					:class="{ 'loadpoint-unselected': !selected(loadpoint.id) }"
 					@click="goTo(loadpoint.id)"
@@ -107,6 +107,7 @@ import type {
 } from "@/types/evcc";
 import ChargingPlanModal from "../ChargingPlans/ChargingPlanModal.vue";
 import SettingsModal from "../Loadpoints/SettingsModal.vue";
+import { loadpointForecast } from "@/utils/forecast";
 
 export default defineComponent({
 	name: "Loadpoints",
@@ -189,6 +190,16 @@ export default defineComponent({
 		this.resizeObserver?.disconnect();
 	},
 	methods: {
+		// a charging point or heater with its own grid import tariff carries its own smart cost values
+		smartCostTypeOf(loadpoint: UiLoadpoint) {
+			return loadpoint.smartCostType ?? this.smartCostType;
+		},
+		smartCostAvailableOf(loadpoint: UiLoadpoint) {
+			return loadpoint.smartCostAvailable ?? this.smartCostAvailable;
+		},
+		forecastOf(loadpoint: UiLoadpoint) {
+			return loadpointForecast(this.forecast, loadpoint.smartCostRates);
+		},
 		indexById(id: string | undefined) {
 			const index = this.loadpoints.findIndex((lp) => lp.id === id);
 			return index === -1 ? 0 : index;

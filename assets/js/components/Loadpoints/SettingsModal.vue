@@ -12,14 +12,14 @@
 			<SmartCostLimit
 				:current-limit="loadpoint?.smartCostLimit ?? null"
 				:last-limit="loadpoint?.lastSmartCostLimit"
-				:smart-cost-type="smartCostType"
+				:smart-cost-type="loadpointSmartCostType"
 				:currency="currency"
 				is-loadpoint
 				:loadpoint-id="id"
 				:multiple-loadpoints="multipleLoadpoints"
-				:possible="smartCostAvailable"
+				:possible="loadpointSmartCostAvailable"
 				:disabled-hint="optimizerHint"
-				:tariff="forecast?.planner"
+				:tariff="plannerRates"
 				class="mt-2 mb-4"
 			/>
 			<SmartFeedInPriority
@@ -228,6 +228,7 @@ import {
 	type UiLoadpoint,
 } from "@/types/evcc";
 import api from "@/api";
+import { loadpointForecast } from "@/utils/forecast";
 
 const range = (start: number, stop: number, step = -1) =>
 	Array.from({ length: (stop - start) / step + 1 }, (_, i) => start + i * step);
@@ -284,6 +285,16 @@ export default defineComponent({
 	computed: {
 		loadpoint() {
 			return this.loadpoints.find((loadpoint) => loadpoint.id === this.id);
+		},
+		// a charging point or heater with its own grid import tariff carries its own smart cost values
+		loadpointSmartCostType() {
+			return this.loadpoint?.smartCostType ?? this.smartCostType;
+		},
+		loadpointSmartCostAvailable() {
+			return this.loadpoint?.smartCostAvailable ?? this.smartCostAvailable;
+		},
+		plannerRates() {
+			return loadpointForecast(this.forecast, this.loadpoint?.smartCostRates)?.planner;
 		},
 		optimizerHint(): string {
 			return this.loadpoint?.optimizerControlled ? "config.optimizer.controlled" : "";

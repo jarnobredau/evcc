@@ -327,12 +327,16 @@ func (site *Site) applyBatteryMode(mode api.BatteryMode) error {
 }
 
 func (site *Site) tariffRates(usage api.TariffUsage) (api.Rates, error) {
-	tariff := site.GetTariff(usage)
-	if tariff == nil || tariff.Type() == api.TariffTypePriceStatic {
+	return dynamicRates(site.GetTariff(usage))
+}
+
+// dynamicRates returns the rates of a dynamic tariff, nil for none or a static one
+func dynamicRates(t api.Tariff) (api.Rates, error) {
+	if t == nil || t.Type() == api.TariffTypePriceStatic {
 		return nil, nil
 	}
 
-	return tariff.Rates()
+	return t.Rates()
 }
 
 // smartCostActive reports whether the loadpoint charges on its smart cost limit.
@@ -342,7 +346,15 @@ func (site *Site) smartCostActive(lp loadpoint.API, rate api.Rate) bool {
 		return false
 	}
 	limit := lp.GetSmartCostLimit()
-	return limit != nil && !rate.IsZero() && rate.Value <= *limit
+	if limit == nil {
+		return false
+	}
+	// a loadpoint with its own tariff compares against its own price
+	if own := site.ownPlannerTariff(lp); own != nil {
+		rates, _ := dynamicRates(own)
+		rate = site.currentRate(rates)
+	}
+	return !rate.IsZero() && rate.Value <= *limit
 }
 
 func (site *Site) batteryGridChargeActive(rate api.Rate) bool {

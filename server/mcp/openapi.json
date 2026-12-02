@@ -3778,6 +3778,37 @@
           "price"
         ]
       },
+      "SmartCostType": {
+        "description": "Type of the smart charging limit.",
+        "type": "string",
+        "enum": [
+          "co2",
+          "pricedynamic",
+          "priceforecast",
+          "pricestatic"
+        ]
+      },
+      "ForecastSlot": {
+        "description": "A forecast time slot as [start, end, value] array. Start and end are unix seconds. Value unit depends on the forecast type. A trailing 1 marks an estimate.",
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        ]
+      },
       "LoadpointSuggestion": {
         "description": "Battery optimizer suggestion for a loadpoint.",
         "type": "object",
@@ -4192,6 +4223,22 @@
             "description": "Fast charging with cheap or clean grid energy is currently active.",
             "type": "boolean"
           },
+          "smartCostAvailable": {
+            "description": "A smart charging limit is possible: the own grid import tariff is dynamic, without one the site's dynamic grid price or CO₂ forecast applies.",
+            "type": "boolean"
+          },
+          "smartCostType": {
+            "$ref": "#/components/schemas/SmartCostType",
+            "description": "Type of the smart charging limit, price based or emission based."
+          },
+          "smartCostRates": {
+            "description": "Price forecast of the own grid import tariff per time slot, absent while the site's planner forecast applies.",
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/ForecastSlot"
+            }
+          },
           "smartCostLimit": {
             "description": "Price or emission limit for fast charging with grid energy.",
             "type": "number",
@@ -4375,27 +4422,6 @@
           "vehicleTitle",
           "vehicleWelcomeActive",
           "batteryBoostLimit"
-        ]
-      },
-      "ForecastSlot": {
-        "description": "A forecast time slot as [start, end, value] array. Start and end are unix seconds. Value unit depends on the forecast type. A trailing 1 marks an estimate.",
-        "anyOf": [
-          {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "minItems": 3,
-            "maxItems": 3
-          },
-          {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "minItems": 4,
-            "maxItems": 4
-          }
         ]
       },
       "EnergyByDay": {
@@ -5445,16 +5471,6 @@
           "power"
         ]
       },
-      "SmartCostType": {
-        "description": "Type of the smart charging limit.",
-        "type": "string",
-        "enum": [
-          "co2",
-          "pricedynamic",
-          "priceforecast",
-          "pricestatic"
-        ]
-      },
       "DeviceColorEntry": {
         "description": "Color assigned to a device for consistent UI display.",
         "type": "object",
@@ -6055,7 +6071,7 @@
             "type": "number"
           },
           "tariffPriceLoadpoints": {
-            "description": "Current energy price of charging per kWh, taking the green energy share into account.",
+            "description": "Current energy price of charging and heating per kWh, taking the green energy share into account. Charging points and heaters with their own grid import tariff are weighted by power, the site grid price applies while none is running.",
             "type": "number"
           },
           "tariffCo2Home": {

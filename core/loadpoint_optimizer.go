@@ -91,7 +91,11 @@ func (lp *Loadpoint) optimizerPlanGap() bool {
 		return false
 	}
 
-	rates := tariff.Rates(lp.site.GetTariff(api.TariffUsagePlanner))
+	planner := lp.plannerTariff
+	if planner == nil {
+		planner = lp.site.GetTariff(api.TariffUsagePlanner)
+	}
+	rates := tariff.Rates(planner)
 	current, err := rates.At(lp.clock.Now())
 	if err != nil {
 		return false
