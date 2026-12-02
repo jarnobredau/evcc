@@ -37,8 +37,8 @@ params:
     type: bool
     default: false
     help:
-      en: "IQ Battery only. Switches the battery mode through the gateway's local scheduler (`/ivp/sc/sched`): hold, charge from grid, discharge to load or grid. The scheduler API is not officially documented, tested with firmware D8.3.6005."
-      de: "Nur IQ Battery. Schaltet den Batteriemodus über den lokalen Scheduler des Gateways (`/ivp/sc/sched`): Entladesperre, Laden aus dem Netz, Entladen ins Haus oder ins Netz. Die Scheduler-Schnittstelle ist nicht offiziell dokumentiert, getestet mit Firmware D8.3.6005."
+      en: Active battery control via the gateway (IQ Battery only)
+      de: Aktive Batteriesteuerung über das Gateway (nur IQ Battery)
     advanced: true
     usages: ["battery"]
   - preset: battery-params
