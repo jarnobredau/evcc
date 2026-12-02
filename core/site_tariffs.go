@@ -123,38 +123,55 @@ func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
 		return nil
 	}
 	if dev, err := config.Tariffs().ByName(ref); err == nil && dev.Instance() != nil {
+		site.markTariffMissing(ref, false)
 		return dev.Instance()
 	}
-	site.log.DEBUG.Printf("loadpoint tariff %s not available, using grid tariff", ref)
+	if site.markTariffMissing(ref, true) {
+		site.log.WARN.Printf("loadpoint tariff %s not available, using grid tariff", ref)
+	}
 	return nil
 }
 
-// loadpointsGridPrice returns the current grid price of all loadpoints, weighted by their charge power.
-// Without charging, all loadpoints weigh the same.
+// markTariffMissing records the availability of a loadpoint tariff and reports when it went missing,
+// so the warning is logged once instead of every cycle.
+func (site *Site) markTariffMissing(ref string, missing bool) bool {
+	site.missingMu.Lock()
+	defer site.missingMu.Unlock()
+
+	was := site.missing[ref]
+	if !missing {
+		delete(site.missing, ref)
+		return false
+	}
+	if site.missing == nil {
+		site.missing = make(map[string]bool)
+	}
+	site.missing[ref] = true
+	return !was
+}
+
+// loadpointsGridPrice returns the current grid price of the charging loadpoints, weighted by their
+// charge power. Without charging it is the site grid price, an average of idle tariffs nobody pays.
 func (site *Site) loadpointsGridPrice() (float64, bool) {
-	var sum, weights, plainSum float64
-	var count int
+	var sum, weights float64
 
 	for _, lp := range site.activeLoadpoints() {
-		price, err := tariff.Now(site.loadpointGridTariff(lp))
-		if err != nil {
+		power := max(0, lp.GetChargePower())
+		if power == 0 {
 			continue
 		}
-		power := max(0, lp.GetChargePower())
-		sum += price * power
-		weights += power
-		plainSum += price
-		count++
+		if price, err := tariff.Now(site.loadpointGridTariff(lp)); err == nil {
+			sum += price * power
+			weights += power
+		}
 	}
 
-	switch {
-	case weights > 0:
+	if weights > 0 {
 		return sum / weights, true
-	case count > 0:
-		return plainSum / float64(count), true
-	default:
-		return 0, false
 	}
+
+	price, err := tariff.Now(site.GetTariff(api.TariffUsageGrid))
+	return price, err == nil
 }
 
 // effectiveCo2 calculates the amount of emitted co2 based on self-produced and grid-imported energy.

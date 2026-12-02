@@ -25,7 +25,6 @@ func getLoadpointStaticConfig(lp loadpoint.API) loadpoint.StaticConfig {
 		Circuit:    lp.GetCircuitRef(),
 		Vehicle:    lp.GetDefaultVehicleRef(),
 		TempSensor: lp.GetTempSensorRef(),
-		Tariff:     lp.GetTariffRef(),
 	}
 }
 
@@ -43,6 +42,7 @@ func getLoadpointDynamicConfig(lp loadpoint.API) loadpoint.DynamicConfig {
 		SmartFeedInPriorityLimit: lp.GetSmartFeedInPriorityLimit(),
 		SolarShare:               lp.GetSolarShare(),
 		DemandPredictor:          lp.GetDemandPredictor(),
+		Tariff:                   lp.GetTariffRef(),
 		Thresholds:               lp.GetThresholds(),
 		Soc:                      lp.GetSocConfig(),
 		UI:                       lp.GetUI(),
@@ -403,6 +403,15 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 			if err := deleteDevice(dev.ID(), config.TempSensors()); err != nil {
 				jsonError(w, http.StatusBadRequest, err)
 				return
+			}
+		}
+
+		if ref := instance.GetTariffRef(); ref != "" && !tariffInUse(ref, config.NameForID(id)) {
+			if dev, err := configurableDevice(ref, config.Tariffs()); err == nil {
+				if err := deleteDevice(dev.ID(), config.Tariffs()); err != nil {
+					jsonError(w, http.StatusBadRequest, err)
+					return
+				}
 			}
 		}
 

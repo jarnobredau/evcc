@@ -267,6 +267,17 @@
 							@edit="openModal('tariff', { type: 'feedIn', id: feedInTariff.id })"
 							@enable="handleDisable('tariff', feedInTariff.id, false)"
 						/>
+						<TariffCard
+							v-for="tariff in loadpointTariffs"
+							:key="tariff.name"
+							:tariff="tariff"
+							tariff-type="loadpoint"
+							:has-error="hasDeviceError('tariff', tariff.name)"
+							:tags="loadpointTariffTags(tariff.name)"
+							:currency="currency"
+							@edit="openModal('tariff', { type: 'loadpoint', id: tariff.id })"
+							@enable="handleDisable('tariff', tariff.id, false)"
+						/>
 						<NewDeviceButton
 							v-if="possibleTariffTypes.length"
 							:title="$t('config.tariff.addTariff')"
@@ -953,7 +964,9 @@ export default defineComponent({
 					this.co2Tariff,
 					this.temperatureTariff,
 					this.plannerTariff,
-				].filter(Boolean).length + this.solarTariffs.length;
+				].filter(Boolean).length +
+				this.solarTariffs.length +
+				this.loadpointTariffs.length;
 			// key = config.<key>.title i18n stem and fatal error class (see errorClass exceptions)
 			const integrationTags: Record<string, DeviceTags> = {
 				mqtt: this.mqttTags,
@@ -1184,8 +1197,8 @@ export default defineComponent({
 			const name = this.tariffRefs?.temperature;
 			return name ? this.tariffs.find((t) => t.name === name) : null;
 		},
-		// price tariffs without a site role, selectable as a loadpoint's own grid tariff
-		loadpointTariffOptions(): { key: string; name: string }[] {
+		// tariffs without a site role that are not nested in another tariff
+		loadpointTariffs(): any[] {
 			const refs = this.tariffRefs;
 			const used = [
 				refs.grid,
@@ -1195,18 +1208,20 @@ export default defineComponent({
 				refs.temperature,
 				...refs.solar,
 			];
-			return this.tariffs
-				.filter((t) => !used.includes(t.name))
-				.map((t) => {
-					const price = t.config?.price;
-					const label = t.deviceTitle || t.config?.template || t.name;
-					return {
-						key: t.name,
-						name: price
-							? `${label} · ${this.fmtPricePerKWh(Number(price), this.currency)}`
-							: label,
-					};
-				});
+			const nested = this.tariffs.flatMap((t) => Object.values(t.config || {}));
+			return this.tariffs.filter((t) => !used.includes(t.name) && !nested.includes(t.name));
+		},
+		loadpointTariffOptions(): { key: string; name: string }[] {
+			return this.loadpointTariffs.map((t) => {
+				const price = t.config?.price;
+				const label = t.deviceTitle || t.config?.template || t.name;
+				return {
+					key: t.name,
+					name: price
+						? `${label} · ${this.fmtPricePerKWh(Number(price), this.currency)}`
+						: label,
+				};
+			});
 		},
 		temperatureTariffConfigured(): boolean {
 			return this.tariffsYamlVisible
@@ -1740,12 +1755,15 @@ export default defineComponent({
 		},
 		async loadpointChanged() {
 			await this.loadLoadpoints();
+			// own tariffs are created and removed along with the loadpoint
+			await this.loadTariffs();
 			this.loadDirty();
 		},
 		async loadpointDismissed() {
 			await this.loadChargers();
 			await this.loadMeters();
 			await this.loadTempSensors();
+			await this.loadTariffs();
 			this.updateValues();
 		},
 		async tempSensorChanged() {
@@ -1758,8 +1776,9 @@ export default defineComponent({
 			this.loadDirty();
 		},
 		async tariffChanged(result: ModalResult) {
-			if (result.action === "added") {
-				const usage = result.type as TariffType;
+			// loadpoint tariffs are referenced by the loadpoint, not by the site
+			if (result.action === "added" && result.type !== "loadpoint") {
+				const usage = result.type as Exclude<TariffType, "loadpoint">;
 				const name = result.name!;
 				if (usage === "solar") {
 					this.tariffRefs.solar.push(name);
@@ -1770,6 +1789,8 @@ export default defineComponent({
 			}
 			if (result.action === "removed") {
 				await this.loadTariffRefs();
+				// deleting a tariff clears loadpoint references
+				await this.loadLoadpoints();
 			}
 			await this.loadTariffs();
 			await this.loadTariffRefs();
@@ -1886,6 +1907,16 @@ export default defineComponent({
 		},
 		deviceTags(type: DeviceType, id: string) {
 			return this.deviceValues[type][id] || {};
+		},
+		loadpointTariffTags(name: string): DeviceTags {
+			const usedBy = this.loadpoints
+				.filter((lp) => lp.tariff === name)
+				.map((lp) => lp.title)
+				.join(", ");
+			return {
+				...this.deviceTags("tariff", name),
+				usedBy: { value: usedBy || "–", muted: !usedBy },
+			};
 		},
 		curtailmentBanner(type: DeviceType, name: string): string | undefined {
 			// devices report the allowed feed-in percent, 100 = uncurtailed

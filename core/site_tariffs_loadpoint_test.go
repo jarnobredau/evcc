@@ -58,9 +58,25 @@ func TestLoadpointGridTariff(t *testing.T) {
 	require.True(t, ok)
 	assert.InDelta(t, 0.23, p, 1e-9)
 
-	// without charging all loadpoints weigh the same
-	own.chargePower = 0
+	// both charging: weighted by charge power
+	plain.chargePower = 1000
 	p, ok = site.loadpointsGridPrice()
 	require.True(t, ok)
-	assert.InDelta(t, (0.23+0.35)/2, p, 1e-9)
+	assert.InDelta(t, (3000*0.23+1000*0.35)/4000, p, 1e-9)
+
+	// without charging the site grid price, not an average of idle tariffs
+	own.chargePower, plain.chargePower = 0, 0
+	p, ok = site.loadpointsGridPrice()
+	require.True(t, ok)
+	assert.InDelta(t, 0.35, p, 1e-9)
+}
+
+func TestMarkTariffMissing(t *testing.T) {
+	site := new(Site)
+
+	// reported once while missing, again after it was available in between
+	assert.True(t, site.markTariffMissing("db:1", true))
+	assert.False(t, site.markTariffMissing("db:1", true))
+	assert.False(t, site.markTariffMissing("db:1", false))
+	assert.True(t, site.markTariffMissing("db:1", true))
 }
