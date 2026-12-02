@@ -25,14 +25,14 @@
 					:socBasedPlanning="!!loadpoint?.socBasedPlanning"
 					:socPerKwh="loadpoint?.socPerKwh"
 					:rangePerSoc="loadpoint?.rangePerSoc"
-					:smartCostType="smartCostType"
+					:smartCostType="loadpointSmartCostType"
 					:currency="currency"
 					:mode="loadpoint?.mode"
 					:capacity="vehicle?.capacity"
 					:vehicle="vehicle"
 					:vehicleLimitSoc="loadpoint?.vehicleLimitSoc"
 					:planOverrun="loadpoint?.planOverrun"
-					:forecast="forecast"
+					:forecast="loadpointForecastData"
 					@static-plan-updated="updateStaticPlan"
 					@static-plan-removed="removeStaticPlan"
 					@repeating-plans-updated="updateRepeatingPlans"
@@ -48,6 +48,7 @@ import { defineComponent, type PropType } from "vue";
 import GenericModal from "../Helper/GenericModal.vue";
 import PlansSettings from "./PlansSettings.vue";
 import api from "@/api";
+import { loadpointForecast } from "@/utils/forecast";
 import type {
 	CURRENCY,
 	UiForecast,
@@ -102,6 +103,13 @@ export default defineComponent({
 		},
 		loadpoint() {
 			return this.loadpoints.find((loadpoint) => loadpoint.id === this.id);
+		},
+		// a charging point or heater with its own grid import tariff plans against its own rates
+		loadpointSmartCostType() {
+			return this.loadpoint?.smartCostType ?? this.smartCostType;
+		},
+		loadpointForecastData() {
+			return loadpointForecast(this.forecast, this.loadpoint?.smartCostRates);
 		},
 		vehicle() {
 			return this.vehicles?.find((v) => v.name === this.loadpoint?.vehicleName);

@@ -802,6 +802,12 @@ export interface Loadpoint {
   sessionSolarPercentage: number;
   /** Fast charging with cheap or clean grid energy is currently active. */
   smartCostActive: boolean;
+  /** A smart charging limit is possible: the own grid import tariff is dynamic, without one the site's dynamic grid price or CO₂ forecast applies. */
+  smartCostAvailable?: boolean;
+  /** Type of the smart charging limit, price based or emission based. */
+  smartCostType?: SMART_COST_TYPE;
+  /** Price forecast of the own grid import tariff per time slot, absent while the site's planner forecast applies. */
+  smartCostRates?: ForecastSlot[] | null;
   /** Price or emission limit for fast charging with grid energy. */
   smartCostLimit: number | null;
   /**

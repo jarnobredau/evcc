@@ -2,6 +2,7 @@ package core
 
 import (
 	"testing"
+	"time"
 
 	"github.com/evcc-io/evcc/api"
 	"github.com/evcc-io/evcc/tariff"
@@ -69,6 +70,58 @@ func TestLoadpointGridTariff(t *testing.T) {
 	p, ok = site.loadpointsGridPrice()
 	require.True(t, ok)
 	assert.InDelta(t, 0.35, p, 1e-9)
+}
+
+// rateTariff is a tariff with given rates and type
+type rateTariff struct {
+	typ   api.TariffType
+	rates api.Rates
+}
+
+func (t rateTariff) Rates() (api.Rates, error) { return t.rates, nil }
+func (t rateTariff) Type() api.TariffType      { return t.typ }
+
+func TestLoadpointPlannerTariff(t *testing.T) {
+	config.Reset()
+	t.Cleanup(config.Reset)
+
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice(config.Named{Name: "heatpump"}, fixedTariff(t, 0.23))))
+
+	now := time.Now().Truncate(tariff.SlotDuration)
+	siteRates := api.Rates{{Start: now, End: now.Add(tariff.SlotDuration), Value: 0.10}}
+	dynamic := rateTariff{typ: api.TariffTypePriceForecast, rates: siteRates}
+
+	site := &Site{
+		log:     util.NewLogger("foo"),
+		tariffs: &tariff.Tariffs{Grid: fixedTariff(t, 0.35), Planner: dynamic},
+	}
+
+	own := &Loadpoint{TariffRef: "heatpump"}
+	plain := &Loadpoint{}
+
+	// own tariff replaces the site planner, static rates disable smart cost
+	tf, isOwn := site.loadpointPlannerTariff(own)
+	require.True(t, isOwn)
+	assert.Equal(t, api.TariffTypePriceStatic, tf.Type())
+	assert.Nil(t, site.loadpointRates(own, siteRates))
+
+	// without own tariff the site planner and its rates apply
+	tf, isOwn = site.loadpointPlannerTariff(plain)
+	assert.False(t, isOwn)
+	assert.Equal(t, api.TariffTypePriceForecast, tf.Type())
+	assert.Equal(t, siteRates, site.loadpointRates(plain, siteRates))
+
+	// the planner proxy follows a reference changed at runtime
+	proxy := &loadpointPlanner{site: site, lp: plain}
+	assert.Equal(t, api.TariffTypePriceForecast, proxy.Type())
+	plain.TariffRef = "heatpump"
+	assert.Equal(t, api.TariffTypePriceStatic, proxy.Type())
+
+	// a site planning by CO2 keeps doing so
+	site.tariffs.Planner = rateTariff{typ: api.TariffTypeCo2, rates: siteRates}
+	_, isOwn = site.loadpointPlannerTariff(own)
+	assert.False(t, isOwn)
+	assert.Equal(t, siteRates, site.loadpointRates(own, siteRates))
 }
 
 func TestMarkTariffMissing(t *testing.T) {

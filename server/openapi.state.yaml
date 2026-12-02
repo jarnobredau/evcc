@@ -1078,6 +1078,18 @@ components:
         smartCostActive:
           description: Fast charging with cheap or clean grid energy is currently active.
           type: boolean
+        smartCostAvailable:
+          description: "A smart charging limit is possible: the own grid import tariff is dynamic, without one the site's dynamic grid price or CO₂ forecast applies."
+          type: boolean
+        smartCostType:
+          $ref: "#/components/schemas/SmartCostType"
+          description: Type of the smart charging limit, price based or emission based.
+        smartCostRates:
+          description: Price forecast of the own grid import tariff per time slot, absent while the site's planner forecast applies.
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/ForecastSlot"
         smartCostLimit:
           description: Price or emission limit for fast charging with grid energy.
           type: number

@@ -115,21 +115,112 @@ func (site *Site) loadpointGridTariff(lp loadpoint.API) api.Tariff {
 	return site.GetTariff(api.TariffUsageGrid)
 }
 
+// lookupTariff resolves a tariff reference, nil if unset or not available.
+// Loadpoints are configured before tariffs, hence references are resolved on use.
+func lookupTariff(ref string) api.Tariff {
+	if ref == "" {
+		return nil
+	}
+	if dev, err := config.Tariffs().ByName(ref); err == nil && dev.Instance() != nil {
+		return dev.Instance()
+	}
+	return nil
+}
+
 // ownGridTariff returns the loadpoint's own grid tariff, nil if none is set or available.
-// Loadpoints are configured before tariffs, hence the reference is resolved on use.
 func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
 	ref := lp.GetTariffRef()
 	if ref == "" {
 		return nil
 	}
-	if dev, err := config.Tariffs().ByName(ref); err == nil && dev.Instance() != nil {
+	if t := lookupTariff(ref); t != nil {
 		site.markTariffMissing(ref, false)
-		return dev.Instance()
+		return t
 	}
 	if site.markTariffMissing(ref, true) {
 		site.log.WARN.Printf("loadpoint tariff %s not available, using grid tariff", ref)
 	}
 	return nil
+}
+
+// ownPlannerTariff returns the loadpoint's own tariff for planning and smart cost, nil where the site's
+// planner tariff applies. A site planning by CO2 keeps doing so, the own price does not matter there.
+func (site *Site) ownPlannerTariff(lp loadpoint.API) api.Tariff {
+	own := site.ownGridTariff(lp)
+	if own == nil {
+		return nil
+	}
+	if planner := site.GetTariff(api.TariffUsagePlanner); planner != nil && planner.Type() == api.TariffTypeCo2 {
+		return nil
+	}
+	return own
+}
+
+// loadpointPlannerTariff returns the tariff the loadpoint plans and limits smart cost against, and whether it is its own
+func (site *Site) loadpointPlannerTariff(lp loadpoint.API) (api.Tariff, bool) {
+	if own := site.ownPlannerTariff(lp); own != nil {
+		return own, true
+	}
+	return site.GetTariff(api.TariffUsagePlanner), false
+}
+
+// loadpointRates returns the smart cost rates of the loadpoint, the site's planner rates unless it has its own tariff
+func (site *Site) loadpointRates(lp loadpoint.API, siteRates api.Rates) api.Rates {
+	own := site.ownPlannerTariff(lp)
+	if own == nil {
+		return siteRates
+	}
+	rates, err := dynamicRates(own)
+	if err != nil {
+		site.log.DEBUG.Printf("loadpoint tariff rates: %v", err)
+	}
+	return rates
+}
+
+// loadpointPlanner resolves the loadpoint's planner tariff on every use, the reference can change at runtime
+type loadpointPlanner struct {
+	site *Site
+	lp   loadpoint.API
+}
+
+var _ api.Tariff = (*loadpointPlanner)(nil)
+
+func (t *loadpointPlanner) Rates() (api.Rates, error) {
+	if tt, _ := t.site.loadpointPlannerTariff(t.lp); tt != nil {
+		return tt.Rates()
+	}
+	return nil, nil
+}
+
+func (t *loadpointPlanner) Type() api.TariffType {
+	if tt, _ := t.site.loadpointPlannerTariff(t.lp); tt != nil {
+		return tt.Type()
+	}
+	return 0
+}
+
+// publishSmartCost publishes the loadpoint's smart cost availability, type and, for an own tariff,
+// its rates. Without own rates the UI uses the site's planner forecast.
+func (site *Site) publishSmartCost(lp *Loadpoint) {
+	t, own := site.loadpointPlannerTariff(lp)
+
+	available := t != nil && t.Type() != api.TariffTypePriceStatic
+	lp.publish(keys.SmartCostAvailable, available)
+
+	var typ any
+	if t != nil {
+		typ = t.Type()
+	}
+	lp.publish(keys.SmartCostType, typ)
+
+	var rates forecastSeries
+	if own {
+		rates = forecastRates(tariff.Rates(t))
+	}
+	if !slices.EqualFunc(rates, lp.smartCostRates, slices.Equal) || (rates == nil) != (lp.smartCostRates == nil) {
+		lp.smartCostRates = rates
+		lp.publish(keys.SmartCostRates, rates)
+	}
 }
 
 // markTariffMissing records the availability of a loadpoint tariff and reports when it went missing,
