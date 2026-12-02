@@ -259,7 +259,11 @@ render: |
     cache: {{ .cache }}
     timeout: {{ .timeout }}
     jq: '[.[].devices[] | select(.percentFull != null) | .percentFull] | add / length'
-  {{- if and (eq .battery_type "iq") .batterycontrol }}
+  {{- if .batterycontrol }}
+  {{- if ne .battery_type "iq" }}
+  {{- fail "batterycontrol requires battery_type: iq" }}
+  {{- end }}
+  batterymoderecoverykey: {{ printf "enphase:%s" (.host | lower) | quote }}
   batterymode:
     source: switch
     switch:

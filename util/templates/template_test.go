@@ -369,6 +369,10 @@ func TestAllTemplatesRenderWithBoolParams(t *testing.T) {
 							}
 
 							_, _, err := tmpl.RenderResult(class, RenderModeInstance, values)
+							if class == Meter && tmpl.Template == "enphase" && usage == "battery" && p.Name == "batterycontrol" && val && values["battery_type"] != "iq" {
+								assert.ErrorContains(t, err, "batterycontrol requires battery_type: iq")
+								continue
+							}
 							assert.NoError(t, err, "%s/%s %s=%v usage=%q %v", class, tmpl.Template, p.Name, val, usage, variant)
 						}
 					}

@@ -29,13 +29,14 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 		pvMaxACPowerCtx `mapstructure:",squash"`
 
 		// battery
-		batteryCapacityCtx    `mapstructure:",squash"`
-		batterySocLimitsCtx   `mapstructure:",squash"`
-		batteryPowerLimitsCtx `mapstructure:",squash"`
-		Soc                   *plugin.Config // optional
-		LimitSoc              *plugin.Config // optional
-		BatteryMode           *plugin.Config // optional
-		BatteryModes          []string       // optional, modes supported by batteryMode if it cannot report them itself
+		batteryCapacityCtx     `mapstructure:",squash"`
+		batterySocLimitsCtx    `mapstructure:",squash"`
+		batteryPowerLimitsCtx  `mapstructure:",squash"`
+		Soc                    *plugin.Config // optional
+		LimitSoc               *plugin.Config // optional
+		BatteryMode            *plugin.Config // optional
+		BatteryModeRecoveryKey string
+		BatteryModes           []string // optional, modes supported by batteryMode if it cannot report them itself
 	}
 
 	if err := util.DecodeOther(other, &cc); err != nil {
@@ -128,14 +129,26 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 				return nil, errors.New("battery mode: no supported modes, add batteryModes")
 			}
 
-			implement.Has(m, implement.BatteryController(implement.BatteryModes(modes...), func(mode api.BatteryMode) error {
+			ctrl := implement.BatteryController(implement.BatteryModes(modes...), func(mode api.BatteryMode) error {
 				if limitController != nil && slices.Contains(batteryModesSocLimit(), mode) {
 					if err := limitController(mode); err != nil {
 						return err
 					}
 				}
 				return modeS(int64(mode))
-			}))
+			})
+			if cc.BatteryModeRecoveryKey != "" {
+				if !slices.Contains(modes, api.BatteryNormal) {
+					return nil, errors.New("battery mode recovery requires normal mode")
+				}
+				persistent := &persistentBatteryController{
+					BatteryController: ctrl,
+					key:               "battery.override." + cc.BatteryModeRecoveryKey,
+				}
+				implement.Has[api.BatteryModeRestorer](m, persistent)
+				ctrl = persistent
+			}
+			implement.Has(m, ctrl)
 
 		case limitController != nil:
 			implement.Has(m, implement.BatteryController(batteryModesSocLimit, limitController))

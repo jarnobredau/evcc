@@ -89,6 +89,11 @@ type BatteryController interface {
 	SetBatteryMode(BatteryMode) error
 }
 
+// BatteryModeRestorer releases a persistent override previously requested by evcc.
+type BatteryModeRestorer interface {
+	RestoreBatteryMode() (released bool, err error)
+}
+
 // Charger provides current charging status and enable/disable charging
 type Charger interface {
 	ChargeState
