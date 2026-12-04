@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/evcc-io/evcc/api"
+	"github.com/evcc-io/evcc/core/loadpoint"
 	"github.com/evcc-io/evcc/tariff"
 	"github.com/evcc-io/evcc/util"
 	"github.com/evcc-io/evcc/util/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 func fixedTariff(t *testing.T, price float64) api.Tariff {
@@ -122,6 +124,40 @@ func TestLoadpointPlannerTariff(t *testing.T) {
 	_, isOwn = site.loadpointPlannerTariff(own)
 	assert.False(t, isOwn)
 	assert.Equal(t, siteRates, site.loadpointRates(own, siteRates))
+}
+
+func TestSmartCostActiveOwnTariff(t *testing.T) {
+	config.Reset()
+	t.Cleanup(config.Reset)
+
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice(config.Named{Name: "static"}, fixedTariff(t, 0.23))))
+
+	now := time.Now().Truncate(tariff.SlotDuration)
+	cheap := api.Rates{{Start: now, End: now.Add(tariff.SlotDuration), Value: 0.08}}
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice[api.Tariff](config.Named{Name: "dynamic"}, rateTariff{typ: api.TariffTypePriceForecast, rates: cheap})))
+
+	site := &Site{
+		log:     util.NewLogger("foo"),
+		tariffs: &tariff.Tariffs{Grid: fixedTariff(t, 0.35), Planner: rateTariff{typ: api.TariffTypePriceForecast, rates: cheap}},
+	}
+	siteRate := cheap[0]
+	limit := 0.10
+
+	for _, tc := range []struct {
+		ref    string
+		active bool
+	}{
+		{"", true},        // site rate 8 ct below the limit
+		{"static", false}, // own fixed 23 ct has no smart cost
+		{"dynamic", true}, // own dynamic 8 ct below the limit
+	} {
+		lp := loadpoint.NewMockAPI(gomock.NewController(t))
+		lp.EXPECT().GetMode().Return(api.ModeSmart).AnyTimes()
+		lp.EXPECT().GetSmartCostLimit().Return(&limit).AnyTimes()
+		lp.EXPECT().GetTariffRef().Return(tc.ref).AnyTimes()
+
+		assert.Equal(t, tc.active, site.smartCostActive(lp, siteRate), tc.ref)
+	}
 }
 
 func TestMarkTariffMissing(t *testing.T) {
