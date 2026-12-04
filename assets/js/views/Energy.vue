@@ -525,6 +525,11 @@ function resolveSpan(period?: PERIODS, y?: number, m?: number, d?: number): Span
 	return { period: p, year, month, day, from, to: shiftPeriod(p, from, 1) };
 }
 
+// paid and tariff price differ in any bucket, a fraction of a cent counts as rounding
+function pricesDiffer(a: (number | null)[], b: (number | null)[]): boolean {
+	return a.some((v, i) => v != null && b[i] != null && Math.abs(v - b[i]!) > 1e-4);
+}
+
 function aggregateOf(period: PERIODS): string {
 	switch (period) {
 		case PERIODS.DAY:
@@ -1220,15 +1225,23 @@ export default defineComponent({
 			};
 			// a day shows the tariff's range, longer periods what was paid on average
 			const cost = this.flow?.cost;
-			const price = (band: PriceBand, amount?: number, energy?: number) =>
-				this.isDay || !amount || !energy
+			const paid = this.chartPrices;
+			const price = (
+				band: PriceBand,
+				amount?: number,
+				energy?: number,
+				paidBand?: PriceBand
+			) => {
+				const tariffOnly = this.isDay && !pricesDiffer(paidBand?.avg ?? [], band.avg);
+				return tariffOnly || !amount || !energy
 					? range(band)
 					: `ø ${this.fmtPricePerKWh(amount / energy, this.currency)}`;
+			};
 			if (prices?.feedin) {
 				list.push({
 					label: this.$t("energy.grid.exportPrice"),
 					color: colors.export || "",
-					value: price(prices.feedin, cost?.export, cost?.exportEnergy),
+					value: price(prices.feedin, cost?.export, cost?.exportEnergy, paid?.feedin),
 					type: "line",
 					dim: !!shown,
 				});
@@ -1237,7 +1250,7 @@ export default defineComponent({
 				list.push({
 					label: this.$t("energy.grid.importPrice"),
 					color: colors.price || "",
-					value: price(prices.import, cost?.import, cost?.importEnergy),
+					value: price(prices.import, cost?.import, cost?.importEnergy, paid?.import),
 					type: "line",
 					dim: !!shown,
 				});
@@ -1266,12 +1279,15 @@ export default defineComponent({
 			const band = (tariff: PriceBand | undefined, costKey: Key, energyKey: Key) => {
 				if (!tariff) return undefined;
 				const cost = sums(costKey);
-				if (this.effectivePeriod === PERIODS.DAY) return { ...tariff, cost };
 				const energy = sums(energyKey);
 				// by priced energy, not all energy: unpriced slots must not dilute it
 				const avg = tariff.avg.map((price, i) =>
 					energy[i] ? cost[i]! / energy[i]! : price
 				);
+				// a day keeps the tariff unless loadpoints with their own tariff changed what was paid
+				if (this.effectivePeriod === PERIODS.DAY && !pricesDiffer(avg, tariff.avg)) {
+					return { ...tariff, cost };
+				}
 				return { avg, lo: avg, hi: avg, cost };
 			};
 			return {

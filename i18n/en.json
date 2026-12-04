@@ -344,6 +344,7 @@
           "energy": "Produced"
         }
       },
+      "usedBy": "Used by",
       "vehicleLimitSoc": "Vehicle limit",
       "yes": "yes"
     },
@@ -525,6 +526,7 @@
         "heating": "Add heating device"
       },
       "addMeter": "Add meter",
+      "addTariff": "Add grid import tariff",
       "addTempSensor": "Add temperature sensor",
       "advancedConfig": "Advanced configuration",
       "cancel": "Cancel",
@@ -620,6 +622,8 @@
       "save": "Save",
       "solarShareReset": "Remove thresholds",
       "solarTitle": "Solar surplus behaviour",
+      "tariffHelp": "Own price for grid import, e.g. a heat pump tariff in a meter cascade. Solar and battery supply the house first. Empty: site grid import tariff.",
+      "tariffLabel": "Grid import tariff",
       "temperatureRangeHelp": "Display range for the temperature bar. Does not affect control.",
       "temperatureRangeTitle": "Temperature range",
       "tempSensorHelp": "External sensor. Replaces the temperature reported by the device.",
@@ -1153,6 +1157,12 @@
         "titleEdit": "Edit Grid Import Tariff"
       },
       "legacyWarning": "New tariff configuration available! Remove and save your tariffs here to use the new guided process.",
+      "loadpoint": {
+        "description": "Grid import tariff for a charging point or heater with its own meter, e.g. a heat pump tariff. Several charging points and heaters can share it.",
+        "titleAdd": "Add Separate Grid Import Tariff",
+        "titleEdit": "Edit Separate Grid Import Tariff",
+        "titleExample": "Heat pump"
+      },
       "option": {
         "co2": "Add CO₂ forecast",
         "feedIn": "Add grid export tariff",
@@ -1186,6 +1196,7 @@
         "co2": "CO₂ Intensity",
         "feedIn": "Grid Export Price",
         "grid": "Grid Import Price",
+        "loadpoint": "Separate Grid Import Price",
         "planner": "Planner",
         "solar": "Solar",
         "temperature": "Temperature Forecast"

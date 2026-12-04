@@ -11,6 +11,7 @@ const (
 	Charger           = "charger"          // charger ref
 	Meter             = "meter"            // meter ref
 	TempSensor        = "tempSensor"       // temp sensor ref
+	Tariff            = "tariff"           // grid tariff ref overriding the site grid tariff
 	Circuit           = "circuit"          // circuit ref
 	DefaultVehicle    = "vehicle"          // default vehicle ref
 	Priority          = "priority"         // priority
@@ -58,6 +59,7 @@ const (
 	SmartCostActive    = "smartCostActive"    // smart cost active
 	SmartCostLimit     = "smartCostLimit"     // smart cost limit, fast charge when costs are below
 	SmartCostNextStart = "smartCostNextStart" // smart cost next start, time of next fast charging
+	SmartCostRates     = "smartCostRates"     // rates of the loadpoint's own grid tariff
 	SolarShare         = "solarShare"         // solar share required to start/continue pv charging
 
 	SmartFeedInPriorityActive    = "smartFeedInPriorityActive"    // smart feed-in priority active

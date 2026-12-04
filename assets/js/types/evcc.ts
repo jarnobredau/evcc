@@ -278,7 +278,7 @@ export interface State {
   tariffSolar?: number;
   /** Current energy price of home consumption per kWh, taking the green energy share into account. */
   tariffPriceHome?: number;
-  /** Current energy price of charging per kWh, taking the green energy share into account. */
+  /** Current energy price of charging and heating per kWh, taking the green energy share into account. Charging points and heaters with their own grid import tariff are weighted by power, the site grid price applies while none is running. */
   tariffPriceLoadpoints?: number;
   /** Current CO₂ emissions of home consumption in g/kWh, taking the green energy share into account. */
   tariffCo2Home?: number;
@@ -568,6 +568,8 @@ export interface ConfigLoadpoint {
   charger: string;
   meter: string;
   tempSensor: string;
+  /** Own grid import tariff (device name), empty for the site grid import tariff. */
+  tariff?: string;
   vehicle: string;
   title: string;
   defaultMode: string;
@@ -800,6 +802,12 @@ export interface Loadpoint {
   sessionSolarPercentage: number;
   /** Fast charging with cheap or clean grid energy is currently active. */
   smartCostActive: boolean;
+  /** A smart charging limit is possible: the own grid import tariff is dynamic, without one the site's dynamic grid price or CO₂ forecast applies. */
+  smartCostAvailable?: boolean;
+  /** Type of the smart charging limit, price based or emission based. */
+  smartCostType?: SMART_COST_TYPE;
+  /** Price forecast of the own grid import tariff per time slot, absent while the site's planner forecast applies. */
+  smartCostRates?: ForecastSlot[] | null;
   /** Price or emission limit for fast charging with grid energy. */
   smartCostLimit: number | null;
   /**
@@ -1568,7 +1576,14 @@ export type MeterType =
   | "consumer"
   | "circuit";
 export type MeterTemplateUsage = "grid" | "pv" | "battery" | "charge" | "aux";
-export type TariffType = "grid" | "feedIn" | "co2" | "planner" | "solar" | "temperature";
+export type TariffType =
+  | "grid"
+  | "feedIn"
+  | "loadpoint"
+  | "co2"
+  | "planner"
+  | "solar"
+  | "temperature";
 
 // see https://stackoverflow.com/a/54178819
 type Omit<T, K extends keyof T> = Pick<T, Exclude<keyof T, K>>;
