@@ -3,6 +3,7 @@ products:
   - brand: Enphase
     description:
       generic: IQ Gateway
+capabilities: ["battery-control"]
 requirements:
 discovery:
   mdns: ["_enphase-envoy._tcp"]
@@ -27,6 +28,16 @@ params:
       de: "Wähle 'iq' falls die neuere 'IQ Battery' Generation installiert ist. Standardeinstellung 'ac' für die ältere 'AC Battery' Generation."
     default: ac
     choice: ["ac", "iq"]
+    advanced: true
+    usages: ["battery"]
+  - name: batterycontrol
+    description:
+      en: Battery control
+      de: Batteriesteuerung
+    type: bool
+    help:
+      en: "Requires battery type 'iq'. Overrides the gateway's local scheduler. If evcc stops, the override stays active until evcc runs again."
+      de: "Erfordert Batterietyp 'iq'. Übersteuert den lokalen Zeitplan des Gateways. Stoppt evcc, bleibt die Übersteuerung aktiv, bis evcc wieder läuft."
     advanced: true
     usages: ["battery"]
   - preset: battery-params
@@ -247,5 +258,37 @@ render: |
     cache: {{ .cache }}
     timeout: {{ .timeout }}
     jq: '[.[].devices[] | select(.percentFull != null) | .percentFull] | add / length'
+  {{- if .batterycontrol }}
+  {{- if ne .battery_type "iq" }}
+  {{- fail "batterycontrol requires battery_type: iq" }}
+  {{- end }}
+  batterymoderecoverykey: {{ printf "enphase:%s" (.host | lower) | quote }}
+  batterymode:
+    source: switch
+    switch:
+    {{- range $mode := list
+      (list 1 -1 "normal: release the override, Enphase profile decides")
+      (list 2 4 "holddischarge: No Discharge")
+      (list 3 2 "charge: Charge From Grid")
+      (list 4 5 "holdcharge: Discharge to Load")
+      (list 5 3 "discharge: Discharge to Grid")
+    }}
+    - case: {{ index $mode 0 }} # {{ index $mode 2 }}
+      set:
+        source: http
+        uri: {{ $.schema }}://{{ $.host }}/ivp/sc/sched
+        method: POST
+        headers:
+        - content-type: application/json
+        {{- if $.token }}
+        auth:
+          type: bearer
+          token: {{ $.token }}
+        insecure: true
+        {{- end }}
+        timeout: {{ $.timeout }}
+        body: '{"acb_debug_mode": {{ index $mode 1 }}}'
+    {{- end }}
+  {{- end }}
   {{- include "battery-params" . }}
   {{- end }}

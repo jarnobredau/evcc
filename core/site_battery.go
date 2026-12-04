@@ -88,6 +88,16 @@ func (site *Site) updateBatteryMode(batteryGridChargeActive, batteryGridDischarg
 		} else {
 			site.log.ERROR.Println("battery mode:", err)
 		}
+	} else if !batteryModeModified(site.batteryMode) {
+		for _, dev := range site.batteryMeters {
+			if restorer, ok := api.Cap[api.BatteryModeRestorer](dev.Instance()); ok {
+				if released, err := restorer.RestoreBatteryMode(); err != nil {
+					site.log.ERROR.Printf("restore battery %s: %v", deviceTitleOrName(dev), err)
+				} else if released {
+					delete(site.batteryModeApplied, dev.Config().Name)
+				}
+			}
+		}
 	}
 }
 
