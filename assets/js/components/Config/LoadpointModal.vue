@@ -1126,6 +1126,7 @@ export default {
 					await sleep(50);
 				}
 				const res = await api.post("config/loadpoints", this.values);
+				await this.removeCreatedTariffs(this.values.tariff);
 				this.$emit("changed", { action: "added" });
 				// edit mode of the newly loadpoint
 				replaceModal("loadpoint", {
