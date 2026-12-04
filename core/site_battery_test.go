@@ -723,12 +723,15 @@ func TestIdleBatteryRetriesRecovery(t *testing.T) {
 	ctrl := batteryControllerMock(gomock.NewController(t))
 	bat := &recoverableBattery{BatteryController: ctrl}
 	site := &Site{
-		log:           util.NewLogger("battery"),
-		batteryMeters: []config.Device[api.Meter]{config.NewStaticDevice(config.Named{Name: "iq"}, api.Meter(bat))},
+		log:                util.NewLogger("battery"),
+		batteryMeters:      []config.Device[api.Meter]{config.NewStaticDevice(config.Named{Name: "iq"}, api.Meter(bat))},
+		batteryModeApplied: map[string]api.BatteryMode{"iq": api.BatteryHoldDischarge},
 	}
 	site.updateBatteryMode(false, false, api.Rate{})
+	assert.Contains(t, site.batteryModeApplied, "iq") // failed release keeps the applied mode
 	site.updateBatteryMode(false, false, api.Rate{})
 	assert.Equal(t, 2, bat.attempts)
+	assert.NotContains(t, site.batteryModeApplied, "iq") // released override is applied again on demand
 	ctrl.EXPECT().SetBatteryMode(api.BatteryDischarge)
 	site.updateBatteryMode(false, true, api.Rate{})
 	site.updateBatteryMode(false, true, api.Rate{})

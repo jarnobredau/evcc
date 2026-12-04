@@ -35,8 +35,8 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 		Soc                    *plugin.Config // optional
 		LimitSoc               *plugin.Config // optional
 		BatteryMode            *plugin.Config // optional
-		BatteryModeRecoveryKey string
-		BatteryModes           []string // optional, modes supported by batteryMode if it cannot report them itself
+		BatteryModeRecoveryKey string         // optional, releases a lingering batteryMode override after restart
+		BatteryModes           []string       // optional, modes supported by batteryMode if it cannot report them itself
 	}
 
 	if err := util.DecodeOther(other, &cc); err != nil {
