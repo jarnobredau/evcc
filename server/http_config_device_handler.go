@@ -654,6 +654,13 @@ func tariffInUse(name, except string) bool {
 		}
 	}
 
+	// part of a combined tariff
+	for _, dev := range config.Tariffs().Devices() {
+		if slices.Contains(config.DeviceRefs(templates.Tariff, dev.Config())[templates.Tariff], name) {
+			return true
+		}
+	}
+
 	return false
 }
 
@@ -862,13 +869,7 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 			// cleanup references
 			if err == nil {
 				cleanupTariffRef(config.NameForID(id))
-
-				for _, dev := range h.Devices() {
-					lp := dev.Instance()
-					if lp != nil && lp.GetTariffRef() == config.NameForID(id) {
-						lp.SetTariffRef("")
-					}
-				}
+				cleanupLoadpointTariffRef(config.NameForID(id))
 			}
 
 		case templates.Messenger:

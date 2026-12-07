@@ -366,8 +366,14 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 
 		instance := lp.Instance()
 
-		// disabled loadpoint has no live instance; delete it without ref cleanup
+		// disabled loadpoint has no live instance; delete it with only its own tariff
 		if instance == nil {
+			ref, _ := lp.Config().Other["tariff"].(string)
+			if err := deleteLoadpointTariff(site, ref, config.NameForID(id)); err != nil {
+				jsonError(w, http.StatusBadRequest, err)
+				return
+			}
+
 			if err := deleteDevice(id, h); err != nil {
 				jsonError(w, http.StatusBadRequest, err)
 				return
@@ -406,13 +412,9 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 			}
 		}
 
-		if ref := instance.GetTariffRef(); ref != "" && !tariffInUse(ref, config.NameForID(id)) {
-			if dev, err := configurableDevice(ref, config.Tariffs()); err == nil {
-				if err := deleteDevice(dev.ID(), config.Tariffs()); err != nil {
-					jsonError(w, http.StatusBadRequest, err)
-					return
-				}
-			}
+		if err := deleteLoadpointTariff(site, instance.GetTariffRef(), config.NameForID(id)); err != nil {
+			jsonError(w, http.StatusBadRequest, err)
+			return
 		}
 
 		setConfigDirty()
@@ -429,5 +431,49 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 		}
 
 		jsonWrite(w, res)
+	}
+}
+
+// deleteLoadpointTariff deletes a loadpoint's own tariff unless the site, another loadpoint or a combined tariff uses it
+func deleteLoadpointTariff(site site.API, ref, owner string) error {
+	if ref == "" || tariffInUse(ref, owner) {
+		return nil
+	}
+
+	dev, err := configurableDevice(ref, config.Tariffs())
+	if err != nil {
+		return nil
+	}
+
+	if err := deleteDevice(dev.ID(), config.Tariffs()); err != nil {
+		return err
+	}
+
+	deleteOwnedDevices(site, templates.Tariff, dev.Config())
+
+	return nil
+}
+
+// cleanupLoadpointTariffRef removes a deleted tariff from all loadpoints
+func cleanupLoadpointTariffRef(name string) {
+	for _, dev := range config.Loadpoints().Devices() {
+		if lp := dev.Instance(); lp != nil {
+			if lp.GetTariffRef() == name {
+				lp.SetTariffRef("")
+			}
+			continue
+		}
+
+		// disabled loadpoint keeps the reference in its stored config
+		configurable, ok := dev.(config.ConfigurableDevice[loadpoint.API])
+		conf := dev.Config()
+		if !ok || conf.Other["tariff"] != name {
+			continue
+		}
+
+		delete(conf.Other, "tariff")
+		if err := configurable.Update(conf.Other, nil); err != nil {
+			log.ERROR.Printf("cleanup tariff reference %s: %v", conf.Name, err)
+		}
 	}
 }

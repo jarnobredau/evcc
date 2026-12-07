@@ -113,17 +113,21 @@ func TestDeleteLoadpointCascadesChargerRefs(t *testing.T) {
 	}
 }
 
-// deleting a loadpoint deletes its own tariff unless the site or another loadpoint still uses it
+// deleting a loadpoint deletes its own tariff unless the site, another loadpoint or a combined tariff still uses it
 func TestDeleteLoadpointOwnTariff(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		shared  bool // another loadpoint references the tariff
-		site    bool // the site uses the tariff as grid tariff
-		deleted bool
+		name     string
+		shared   bool // another loadpoint references the tariff
+		site     bool // the site uses the tariff as grid tariff
+		merged   bool // a combined tariff references the tariff
+		disabled bool // the deleted loadpoint has no instance
+		deleted  bool
 	}{
-		{"own", false, false, true},
-		{"shared with loadpoint", true, false, false},
-		{"site grid tariff", false, true, false},
+		{name: "own", deleted: true},
+		{name: "own of disabled loadpoint", disabled: true, deleted: true},
+		{name: "shared with loadpoint", shared: true},
+		{name: "site grid tariff", site: true},
+		{name: "part of combined tariff", merged: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.NoError(t, db.NewInstance("sqlite", ":memory:"))
@@ -139,9 +143,19 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 				require.NoError(t, settings.SetJson(keys.TariffRefs, globalconfig.TariffRefs{Grid: ref}))
 			}
 
-			addLoadpoint := func(title string) config.Config {
+			if tc.merged {
+				merged, err := config.AddConfig(templates.Tariff, map[string]any{"template": "merged", "primary": ref, "secondary": "db:999"}, config.WithProperties(config.Properties{Type: "template"}))
+				require.NoError(t, err)
+				require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&merged, nil)))
+			}
+
+			addLoadpoint := func(title string, disabled bool) config.Config {
 				conf, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": title, "tariff": ref})
 				require.NoError(t, err)
+				if disabled {
+					require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&conf, nil)))
+					return conf
+				}
 				lp := loadpoint.NewMockAPI(gomock.NewController(t))
 				lp.EXPECT().GetChargerRef().Return("").AnyTimes()
 				lp.EXPECT().GetMeterRef().Return("").AnyTimes()
@@ -151,9 +165,9 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 				return conf
 			}
 
-			lpConf := addLoadpoint("Heat pump")
+			lpConf := addLoadpoint("Heat pump", tc.disabled)
 			if tc.shared {
-				addLoadpoint("Garage")
+				addLoadpoint("Garage", false)
 			}
 
 			req := httptest.NewRequest(http.MethodDelete, "/", nil)
@@ -170,4 +184,31 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 			}
 		})
 	}
+}
+
+// deleting a tariff clears it from loadpoints, a disabled one keeps it in its stored config
+func TestCleanupLoadpointTariffRef(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	config.Reset()
+
+	const ref = "db:42"
+
+	enabled, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": "Heat pump", "tariff": ref})
+	require.NoError(t, err)
+	lp := loadpoint.NewMockAPI(gomock.NewController(t))
+	lp.EXPECT().GetTariffRef().Return(ref)
+	lp.EXPECT().SetTariffRef("")
+	require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&enabled, lp)))
+
+	disabled, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": "Garage", "tariff": ref}, config.WithProperties(config.Properties{Disable: true}))
+	require.NoError(t, err)
+	require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&disabled, nil)))
+
+	cleanupLoadpointTariffRef(ref)
+
+	dev, err := config.Loadpoints().ByName(config.NameForID(disabled.ID))
+	require.NoError(t, err)
+	assert.NotContains(t, dev.Config().Other, "tariff")
+	assert.Equal(t, "Garage", dev.Config().Other["title"])
+	assert.True(t, dev.(config.ConfigurableDevice[loadpoint.API]).Properties().Disable)
 }
