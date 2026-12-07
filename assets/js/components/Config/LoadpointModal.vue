@@ -1057,6 +1057,13 @@ export default {
 			this.updatePhases();
 		},
 	},
+	mounted() {
+		window.addEventListener("pagehide", this.discardCreatedTariffs);
+	},
+	beforeUnmount() {
+		window.removeEventListener("pagehide", this.discardCreatedTariffs);
+		this.discardCreatedTariffs();
+	},
 	methods: {
 		resetThresholds() {
 			this.values.thresholds.enable.threshold = 0;
@@ -1216,6 +1223,17 @@ export default {
 					console.error(e);
 				}
 			}
+		},
+		// leaving the page or closing the tab never dismisses the dialog, keepalive outlives the page
+		discardCreatedTariffs() {
+			if (this.createdTariffs.includes(this.values.tariff || "")) {
+				this.values.tariff = JSON.parse(this.baseline).tariff || "";
+			}
+			for (const name of this.createdTariffs) {
+				const url = api.getUri({ url: `config/devices/tariff/${name.slice(3)}` });
+				fetch(url, { method: "DELETE", keepalive: true }).catch(console.error);
+			}
+			this.createdTariffs = [];
 		},
 		async editMeter() {
 			const meter = this.meters.find((m) => m.name === this.values.meter);
