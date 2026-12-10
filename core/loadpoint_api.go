@@ -78,6 +78,26 @@ func (lp *Loadpoint) SetTempSensorRef(ref string) {
 	lp.settings.SetString(keys.TempSensor, ref)
 }
 
+// GetTariffRef returns the loadpoint grid tariff
+func (lp *Loadpoint) GetTariffRef() string {
+	lp.RLock()
+	defer lp.RUnlock()
+	return lp.TariffRef
+}
+
+// SetTariffRef sets the loadpoint grid tariff
+func (lp *Loadpoint) SetTariffRef(ref string) {
+	if !lp.isConfigurable() {
+		lp.log.ERROR.Println("cannot set tariff ref: not configurable")
+		return
+	}
+
+	lp.Lock()
+	defer lp.Unlock()
+	lp.TariffRef = ref
+	lp.settings.SetString(keys.Tariff, ref)
+}
+
 // GetCircuitName returns the loadpoint circuit
 func (lp *Loadpoint) GetCircuitRef() string {
 	lp.RLock()

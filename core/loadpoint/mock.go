@@ -771,6 +771,20 @@ func (mr *MockAPIMockRecorder) GetStatus() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetStatus", reflect.TypeOf((*MockAPI)(nil).GetStatus))
 }
 
+// GetTariffRef mocks base method.
+func (m *MockAPI) GetTariffRef() string {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetTariffRef")
+	ret0, _ := ret[0].(string)
+	return ret0
+}
+
+// GetTariffRef indicates an expected call of GetTariffRef.
+func (mr *MockAPIMockRecorder) GetTariffRef() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTariffRef", reflect.TypeOf((*MockAPI)(nil).GetTariffRef))
+}
+
 // GetTempSensorRef mocks base method.
 func (m *MockAPI) GetTempSensorRef() string {
 	m.ctrl.T.Helper()
@@ -1247,6 +1261,18 @@ func (m *MockAPI) SetSolarShare(share float64) {
 func (mr *MockAPIMockRecorder) SetSolarShare(share any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetSolarShare", reflect.TypeOf((*MockAPI)(nil).SetSolarShare), share)
+}
+
+// SetTariffRef mocks base method.
+func (m *MockAPI) SetTariffRef(arg0 string) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetTariffRef", arg0)
+}
+
+// SetTariffRef indicates an expected call of SetTariffRef.
+func (mr *MockAPIMockRecorder) SetTariffRef(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetTariffRef", reflect.TypeOf((*MockAPI)(nil).SetTariffRef), arg0)
 }
 
 // SetTempSensorRef mocks base method.

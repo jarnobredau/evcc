@@ -49,6 +49,27 @@ export function expandForecast(forecast?: Forecast): UiForecast {
   };
 }
 
+// A charging point or heater with its own grid import tariff plans against its own rates
+export function loadpointForecast(
+  forecast: UiForecast | undefined,
+  ownRates?: ForecastSlot[] | null
+): UiForecast | undefined {
+  if (!ownRates) return forecast;
+  return { ...forecast, planner: expandSlots(ownRates) };
+}
+
+// The current price of a charging point or heater with its own grid import tariff, else the site price.
+// A gap in the own rates keeps the site price rather than showing none.
+export function loadpointPriceNow(
+  sitePrice: number | undefined,
+  ownRates?: ForecastSlot[] | null,
+  now = Date.now()
+): number | undefined {
+  const ts = now / 1000;
+  const slot = ownRates?.find(([start, end]) => start <= ts && ts < end);
+  return slot?.[2] ?? sitePrice;
+}
+
 // return only slots that are on a given date, ignores slots that are in the past
 export function filterEntriesByDate(
   entries: UiTimeseriesEntry[],
