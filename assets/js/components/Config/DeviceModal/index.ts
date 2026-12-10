@@ -394,3 +394,11 @@ export function createDeviceUtils(deviceType: DeviceType) {
     checkAuth,
   };
 }
+
+// keepalive outlives the page, unlike axios
+export function discardTariffs(names: string[]) {
+  for (const name of names) {
+    const url = api.getUri({ url: `config/devices/tariff/${name.slice(3)}` });
+    fetch(url, { method: "DELETE", keepalive: true }).catch(console.error);
+  }
+}

@@ -21,6 +21,15 @@ func fixedTariff(t *testing.T, price float64) api.Tariff {
 	return tf
 }
 
+type circuitStub struct {
+	api.Circuit
+	parent api.Circuit
+	ref    string
+}
+
+func (c *circuitStub) GetParent() api.Circuit { return c.parent }
+func (c *circuitStub) GetTariffRef() string   { return c.ref }
+
 func TestLoadpointGridTariff(t *testing.T) {
 	config.Reset()
 	t.Cleanup(config.Reset)
@@ -35,8 +44,10 @@ func TestLoadpointGridTariff(t *testing.T) {
 		},
 	}
 
-	own := &Loadpoint{TariffRef: "heatpump"}
-	plain := &Loadpoint{}
+	root := &circuitStub{ref: "heatpump"}
+	own := &Loadpoint{TariffRef: "heatpump", circuit: &circuitStub{ref: "unknown"}}
+	inherited := &Loadpoint{circuit: &circuitStub{parent: root}}
+	plain := &Loadpoint{circuit: &circuitStub{}}
 	missing := &Loadpoint{TariffRef: "unknown"}
 
 	price := func(lp *Loadpoint, greenShare float64) float64 {
@@ -45,11 +56,14 @@ func TestLoadpointGridTariff(t *testing.T) {
 		return *p
 	}
 
-	// own tariff replaces the site grid price, self-produced energy keeps the feed-in price
+	// own tariff replaces the site grid price and wins over the circuit's, self-produced energy keeps the feed-in price
 	assert.InDelta(t, 0.23, price(own, 0), 1e-9)
 	assert.InDelta(t, 0.5*0.23+0.5*0.07, price(own, 0.5), 1e-9)
 
-	// without or with an unknown reference the site grid tariff applies
+	// without an own tariff the nearest circuit with a tariff applies
+	assert.InDelta(t, 0.23, price(inherited, 0), 1e-9)
+
+	// without or with an unknown reference the site grid tariff applies, also in a circuit chain without tariff
 	assert.InDelta(t, 0.35, price(plain, 0), 1e-9)
 	assert.InDelta(t, 0.35, price(missing, 0), 1e-9)
 
@@ -150,6 +164,7 @@ func TestSmartCostActiveOwnTariff(t *testing.T) {
 		lp.EXPECT().GetMode().Return(api.ModeSmart).AnyTimes()
 		lp.EXPECT().GetSmartCostLimit().Return(&limit).AnyTimes()
 		lp.EXPECT().GetTariffRef().Return(tc.ref).AnyTimes()
+		lp.EXPECT().GetCircuit().Return(nil).AnyTimes()
 
 		assert.Equal(t, tc.active, site.smartCostActive(lp, siteRate), tc.ref)
 	}

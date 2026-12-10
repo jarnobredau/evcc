@@ -21,9 +21,17 @@ params:
     description:
       de: Übergeordneter Stromkreis
       en: Parent circuit
+  - name: tariff
+    description:
+      de: Netzbezugstarif
+      en: Grid tariff
+    help:
+      de: Eigener Preis für den Netzbezug der Ladepunkte in diesem Stromkreis, z. B. Wärmepumpentarif in einer Zählerkaskade. Ladepunkte mit eigenem Tarif behalten ihn. Solar- und Batteriestrom versorgen zuerst das Haus.
+      en: Own grid import price of the loadpoints in this circuit, e.g. a heat pump tariff in a meter cascade. Loadpoints with their own tariff keep it. Solar and battery supply the house first.
 render: |
   type: custom
   maxcurrent: {{ .maxcurrent }}
   maxpower: {{ .maxpower }}
   meter: {{ .meter }}
   parent: {{ .parent }}
+  tariff: {{ .tariff }}

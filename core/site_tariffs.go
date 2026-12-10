@@ -124,9 +124,22 @@ func lookupTariff(ref string) api.Tariff {
 	return nil
 }
 
-// ownGridTariff returns the loadpoint's own grid tariff, nil if none is set or available.
+// loadpointTariffRef returns the loadpoint's own tariff reference, else the one of its nearest circuit with a tariff
+func loadpointTariffRef(lp loadpoint.API) string {
+	if ref := lp.GetTariffRef(); ref != "" {
+		return ref
+	}
+	for c := lp.GetCircuit(); c != nil; c = c.GetParent() {
+		if tc, ok := c.(interface{ GetTariffRef() string }); ok && tc.GetTariffRef() != "" {
+			return tc.GetTariffRef()
+		}
+	}
+	return ""
+}
+
+// ownGridTariff returns the grid tariff of the loadpoint or its circuit, nil if none is set or available.
 func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
-	ref := lp.GetTariffRef()
+	ref := loadpointTariffRef(lp)
 	if ref == "" {
 		return nil
 	}
@@ -135,7 +148,7 @@ func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
 		return t
 	}
 	if _, loaded := site.missingTariffs.LoadOrStore(ref, true); !loaded {
-		site.log.WARN.Printf("loadpoint tariff %s not available, using grid tariff", ref)
+		site.log.WARN.Printf("tariff %s not available, using grid tariff", ref)
 	}
 	return nil
 }
