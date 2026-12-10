@@ -560,6 +560,8 @@
 				/>
 				<MeterModal
 					:is-sponsor="isSponsor"
+					:circuits="circuits"
+					:consumer-circuits="site.consumerCircuits ?? {}"
 					@changed="meterChanged"
 					@disable="({ id, disable }) => handleDisable('meter', id, disable)"
 				/>
@@ -762,7 +764,12 @@ import type {
 	OnboardingItem,
 } from "@/types/evcc";
 import { ConfigType, CURRENCY } from "@/types/evcc";
-import { circuitTree, type CircuitNode, type CircuitAssignmentLoadpoint } from "@/utils/circuits";
+import {
+	circuitTitle,
+	circuitTree,
+	type CircuitNode,
+	type CircuitAssignmentLoadpoint,
+} from "@/utils/circuits";
 
 type DeviceValuesMap = Record<DeviceType, Record<string, any>>;
 
@@ -1731,6 +1738,10 @@ export default defineComponent({
 				}
 			}
 
+			if (result.type === "consumer" && result.name && result.action !== "removed") {
+				await this.saveConsumerCircuit(result.name, result.circuit ?? "");
+			}
+
 			// Converted: move ext meter to consumer (history is reconciled on restart)
 			if (result.action === "converted") {
 				const name = this.meters.find((m) => m.id === result.id)?.name;
@@ -1751,6 +1762,14 @@ export default defineComponent({
 			await this.loadMeters();
 			await this.loadDirty();
 			this.updateValues();
+		},
+		async saveConsumerCircuit(meter: string, circuit: string) {
+			const consumerCircuits = { ...this.site.consumerCircuits };
+			if ((consumerCircuits[meter] ?? "") === circuit) return;
+			if (circuit) consumerCircuits[meter] = circuit;
+			else delete consumerCircuits[meter];
+			await api.put("/config/site", { consumerCircuits });
+			this.site.consumerCircuits = consumerCircuits;
 		},
 		async chargerChanged() {
 			await this.loadChargers();
@@ -1834,6 +1853,7 @@ export default defineComponent({
 		},
 		async circuitChanged() {
 			this.loadCircuits();
+			this.loadTariffs();
 			this.loadDirty();
 		},
 		curtailerTitle(curtailer: ConfigCurtailer): string {
@@ -1921,7 +1941,7 @@ export default defineComponent({
 				...this.loadpoints.filter((lp) => lp.tariff === name).map((lp) => lp.title),
 				...this.circuits
 					.filter((c) => c.config?.tariff === name)
-					.map((c) => c.deviceTitle || c.config?.title || c.name),
+					.map(circuitTitle),
 			].join(", ");
 			return {
 				...this.deviceTags("tariff", name),

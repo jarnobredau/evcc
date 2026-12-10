@@ -14,9 +14,10 @@
 		:hide-delete="hasChildren"
 		hide-disable
 		@reset="resetMeterSelection"
-		@added="$emit('changed', $event)"
-		@updated="$emit('changed')"
+		@added="saved($event)"
+		@updated="saved()"
 		@removed="$emit('changed')"
+		@close="removeCreatedTariffs()"
 	>
 		<template #before-template="{ values }">
 			<FormRow id="circuitParamDeviceTitle" :label="$t('config.circuit.titleLabel')">
@@ -105,6 +106,7 @@
 					optional
 				>
 					<PropertyField
+						v-if="tariffOptions.length > 0"
 						id="circuitParamTariff"
 						v-model="values.tariff"
 						type="Choice"
@@ -112,6 +114,20 @@
 						class="me-2"
 						:choice="tariffOptions"
 					/>
+					<button
+						v-if="!values.tariff"
+						type="button"
+						class="d-flex btn btn-sm btn-outline-secondary border-0 align-items-center gap-2 evcc-gray"
+						:class="{ 'mt-2': tariffOptions.length > 0 }"
+						tabindex="0"
+						@click="addTariff(values)"
+					>
+						<shopicon-regular-plus
+							size="s"
+							class="flex-shrink-0"
+						></shopicon-regular-plus>
+						{{ $t("config.circuit.addTariff") }}
+					</button>
 				</FormRow>
 			</div>
 		</template>
@@ -126,12 +142,13 @@
 <script lang="ts">
 import { defineComponent, type PropType } from "vue";
 import DeviceModalBase from "./DeviceModal/DeviceModalBase.vue";
+import { createDeviceUtils } from "./DeviceModal";
 import type { ApiData, DeviceValues, Product, TemplateParam } from "./DeviceModal";
 import type { ConfigCircuit, ConfigMeter } from "@/types/evcc";
 import { type TemplateGroup, customTemplateOption } from "./DeviceModal/TemplateSelector.vue";
 import { ConfigType } from "@/types/evcc";
 import defaultCircuitYaml from "./defaultYaml/circuit.yaml?raw";
-import { getModal, openModal } from "@/configModal";
+import { getModal, isNestedIn, openModal } from "@/configModal";
 import { meterTitle } from "@/utils/circuits.ts";
 import FormRow from "./FormRow.vue";
 import PropertyField from "./PropertyField.vue";
@@ -171,6 +188,8 @@ export default defineComponent({
 		return {
 			ConfigType,
 			selectedMeter: null as MeterSelection | null,
+			createdTariffs: [] as string[],
+			savedTariff: "",
 		};
 	},
 	computed: {
@@ -263,8 +282,32 @@ export default defineComponent({
 		},
 		// custom circuits set the tariff in their yaml
 		showTariff(values: DeviceValues): boolean {
-			if (values.type === ConfigType.Custom) return false;
-			return this.tariffOptions.length > 0 || !!values["tariff"];
+			return values.type !== ConfigType.Custom;
+		},
+		async addTariff(values: { tariff?: string }) {
+			const result = await openModal("tariff", { type: "loadpoint" });
+			if (result.action === "added" && result.name) {
+				this.createdTariffs.push(result.name);
+				values.tariff = result.name;
+			}
+		},
+		saved(name?: string) {
+			this.createdTariffs = this.createdTariffs.filter((t) => t !== this.savedTariff);
+			this.$emit("changed", name);
+		},
+		// circuit tariffs only load while referenced, an unsaved one would linger invisibly
+		async removeCreatedTariffs() {
+			if (isNestedIn("circuit")) return;
+			const names = this.createdTariffs;
+			this.createdTariffs = [];
+			for (const name of names) {
+				try {
+					await createDeviceUtils("tariff").remove(parseInt(name.slice(3)));
+				} catch (e) {
+					console.error(e);
+				}
+			}
+			if (names.length > 0) this.$emit("changed");
 		},
 		parentTitle(name: string): string {
 			return this.circuits.find((c) => c.name === name)?.deviceTitle || name;
@@ -274,6 +317,7 @@ export default defineComponent({
 			data["parent"] = data["parent"] ?? "";
 			if (!data["meter"]) delete data["meter"];
 			if (!data["tariff"]) delete data["tariff"];
+			this.savedTariff = (data["tariff"] as string) ?? "";
 			return data;
 		},
 		async createMeter(values: { meter?: string }) {

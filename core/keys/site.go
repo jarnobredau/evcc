@@ -37,12 +37,13 @@ const (
 	Voltage               = "voltage"
 
 	// meters
-	GridMeter      = "gridMeter"
-	PvMeters       = "pvMeters"
-	BatteryMeters  = "batteryMeters"
-	ExtMeters      = "extMeters"
-	AuxMeters      = "auxMeters"
-	ConsumerMeters = "consumerMeters"
+	GridMeter        = "gridMeter"
+	PvMeters         = "pvMeters"
+	BatteryMeters    = "batteryMeters"
+	ExtMeters        = "extMeters"
+	AuxMeters        = "auxMeters"
+	ConsumerMeters   = "consumerMeters"
+	ConsumerCircuits = "consumerCircuits"
 
 	// curtailment devices
 	Curtailers = "curtailers"

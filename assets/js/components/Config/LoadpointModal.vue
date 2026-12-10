@@ -654,6 +654,7 @@ import GenericModal from "../Helper/GenericModal.vue";
 import chargeModeLabelKey from "@/utils/chargeModeLabel";
 import deepClone from "@/utils/deepClone";
 import sleep from "@/utils/sleep";
+import { circuitOptions } from "@/utils/circuits";
 import formatter, { POWER_UNIT } from "@/mixins/formatter";
 import DeviceRefBox from "./DeviceRefBox.vue";
 import NewDeviceButton from "./NewDeviceButton.vue";
@@ -1027,11 +1028,7 @@ export default {
 			return circuit && !this.circuitOptions.some((c) => c.key === circuit);
 		},
 		circuitOptions() {
-			// empty option is provided by PropertyField placeholder
-			return this.circuits.map((c) => ({
-				key: c.name,
-				name: c.deviceTitle || c.config?.title || c.name,
-			}));
+			return circuitOptions(this.circuits);
 		},
 		invalidVehicle() {
 			const { vehicle } = this.values;

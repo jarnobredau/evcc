@@ -11,6 +11,7 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"github.com/evcc-io/evcc/api"
 	"github.com/evcc-io/evcc/core/keys"
+	"github.com/evcc-io/evcc/core/types"
 	"github.com/evcc-io/evcc/hems/hems"
 	"github.com/evcc-io/evcc/util/config"
 	"github.com/evcc-io/evcc/util/modbus"
@@ -26,6 +27,40 @@ type circuitStruct struct {
 	Current    *float64 `json:"current,omitempty"`
 	MaxPower   float64  `json:"maxPower,omitempty"`
 	MaxCurrent float64  `json:"maxCurrent,omitempty"`
+}
+
+// consumerLoad is a consumer meter assigned to a circuit
+type consumerLoad struct {
+	ref     string
+	circuit api.Circuit
+	power   float64
+	current float64
+}
+
+var _ api.CircuitLoad = consumerLoad{}
+
+func (c consumerLoad) GetCircuit() api.Circuit     { return c.circuit }
+func (c consumerLoad) GetChargePower() float64     { return c.power }
+func (c consumerLoad) GetMaxPhaseCurrent() float64 { return c.current }
+
+// consumerCircuitLoads returns the measured consumer meters assigned to a circuit
+func (site *Site) consumerCircuitLoads(mm []types.Measurement) []consumerLoad {
+	circuits := site.GetConsumerCircuits()
+
+	var res []consumerLoad
+	for _, m := range mm {
+		dev, err := config.Circuits().ByName(circuits[m.Name])
+		if err != nil || dev.Instance() == nil {
+			continue
+		}
+		res = append(res, consumerLoad{
+			ref:     m.Name,
+			circuit: dev.Instance(),
+			power:   max(0, m.Power),
+			current: lo.Max(lo.Map(m.Currents, func(c float64, _ int) float64 { return math.Abs(c) })),
+		})
+	}
+	return res
 }
 
 // updateCircuits updates all circuits' power and currents

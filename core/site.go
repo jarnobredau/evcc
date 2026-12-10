@@ -78,6 +78,7 @@ type Site struct {
 	extMeters      []config.Device[api.Meter] // External meters - for monitoring only
 	auxMeters      []config.Device[api.Meter] // Auxiliary meters
 	consumerMeters []config.Device[api.Meter] // Consumer meters
+	consumerLoads  []consumerLoad             // consumer meters in a circuit, last measured
 	curtailers     []config.Device[api.Curtailer]
 
 	// current HEMS dim decision, nil without HEMS statement
@@ -148,12 +149,13 @@ func (site *Site) state() siteState {
 
 // MetersConfig contains the site's meter configuration
 type MetersConfig struct {
-	GridMeterRef      string   `mapstructure:"grid"`     // Grid usage meter
-	PVMetersRef       []string `mapstructure:"pv"`       // PV meter
-	BatteryMetersRef  []string `mapstructure:"battery"`  // Battery charging meter
-	ExtMetersRef      []string `mapstructure:"ext"`      // Meters used only for monitoring
-	AuxMetersRef      []string `mapstructure:"aux"`      // Auxiliary meters
-	ConsumerMetersRef []string `mapstructure:"consumer"` // Consumer meters
+	GridMeterRef      string            `mapstructure:"grid"`             // Grid usage meter
+	PVMetersRef       []string          `mapstructure:"pv"`               // PV meter
+	BatteryMetersRef  []string          `mapstructure:"battery"`          // Battery charging meter
+	ExtMetersRef      []string          `mapstructure:"ext"`              // Meters used only for monitoring
+	AuxMetersRef      []string          `mapstructure:"aux"`              // Auxiliary meters
+	ConsumerMetersRef []string          `mapstructure:"consumer"`         // Consumer meters
+	ConsumerCircuits  map[string]string `mapstructure:"consumerCircuits"` // circuit of a consumer meter
 }
 
 // NewSiteFromConfig creates a new site
@@ -443,6 +445,10 @@ func (site *Site) restoreMetersAndTitle() {
 	}
 	if v, err := settings.String(keys.ConsumerMeters); err == nil && v != "" {
 		site.Meters.ConsumerMetersRef = append(site.Meters.ConsumerMetersRef, filterConfigurableMeter(strings.Split(v, ","))...)
+	}
+	var circuits map[string]string
+	if err := settings.Json(keys.ConsumerCircuits, &circuits); err == nil && len(circuits) > 0 {
+		site.Meters.ConsumerCircuits = circuits
 	}
 	if v, err := settings.String(keys.Curtailers); err == nil && v != "" {
 		site.CurtailersRef = append(site.CurtailersRef, filterConfigurableCurtailers(strings.Split(v, ","))...)
@@ -1014,6 +1020,7 @@ func (site *Site) updateConsumerMeters() {
 	}
 
 	mm := site.collectMeters("consumer", site.consumerMeters)
+	site.consumerLoads = site.consumerCircuitLoads(mm)
 
 	site.addMeterEnergy(site.consumerMeters, mm)
 

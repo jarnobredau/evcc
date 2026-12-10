@@ -9,6 +9,15 @@ export interface CircuitAssignmentLoadpoint {
   heating: boolean;
 }
 
+export function circuitTitle(c: ConfigCircuit): string {
+  return c.deviceTitle || c.config?.title || c.name;
+}
+
+// empty option is provided by PropertyField placeholder
+export function circuitOptions(circuits: ConfigCircuit[]) {
+  return circuits.map((c) => ({ key: c.name, name: circuitTitle(c) }));
+}
+
 export type ConfigCircuitNode = ConfigCircuit & {
   children?: ConfigCircuitNode[];
 };

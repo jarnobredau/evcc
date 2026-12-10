@@ -702,8 +702,19 @@ func deleteMeter(site site.API, id int) error {
 	}
 
 	cleanupCircuitRef("meter", name)
+	cleanupConsumerCircuits(site, name)
 
 	return err
+}
+
+// cleanupConsumerCircuits removes a deleted meter or circuit from the consumer circuit assignments
+func cleanupConsumerCircuits(site site.API, name string) {
+	circuits := site.GetConsumerCircuits()
+	n := len(circuits)
+	maps.DeleteFunc(circuits, func(meter, circuit string) bool { return meter == name || circuit == name })
+	if len(circuits) != n {
+		site.SetConsumerCircuits(circuits)
+	}
 }
 
 // cleanupDeviceRefsIn removes references to a deleted device from devices of the given handler
@@ -824,9 +835,10 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 			}
 
 		case templates.Circuit:
-			var meterRef string
+			var meterRef, tariffRef string
 			if circuit, lookupErr := config.Circuits().ByName(config.NameForID(id)); lookupErr == nil {
 				meterRef, _ = circuit.Config().Property("meter").(string)
+				tariffRef, _ = circuit.Config().Property("tariff").(string)
 			}
 
 			err = deleteDevice(id, config.Circuits())
@@ -836,6 +848,15 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 				lp := dev.Instance()
 				if lp != nil && lp.GetCircuitRef() == config.NameForID(id) {
 					lp.SetCircuitRef("")
+				}
+			}
+
+			cleanupConsumerCircuits(site, config.NameForID(id))
+
+			// circuit tariffs only load while referenced, a left over one would linger invisibly
+			if err == nil {
+				if delErr := deleteUnusedTariff(site, tariffRef, ""); delErr != nil {
+					log.ERROR.Printf("delete circuit tariff %s: %v", tariffRef, delErr)
 				}
 			}
 

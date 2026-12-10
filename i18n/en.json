@@ -167,6 +167,7 @@
       }
     },
     "circuit": {
+      "addTariff": "Add grid import tariff",
       "addMeter": "Add dedicated energy meter",
       "meterSelectionLabel": "Meter Selection",
       "meterNone": "No meter",
@@ -761,6 +762,8 @@
     },
     "meter": {
       "cancel": "Cancel",
+      "circuitHelp": "Counts towards the load management of the circuit and uses its grid import tariff. Outside the circuit with PV and battery, solar and battery supply the inner circuits first.",
+      "circuitLabel": "Circuit",
       "convertToConsumer": {
         "confirm": "Converts this \"additional meter\" to a \"consumer\".",
         "link": "Convert to consumer"

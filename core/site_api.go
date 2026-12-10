@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -164,6 +165,24 @@ func (site *Site) SetAuxMeterRefs(ref []string) {
 	settings.SetString(keys.AuxMeters, strings.Join(filterConfigurableMeter(ref), ","))
 }
 
+// GetConsumerCircuits returns the circuits of the consumer meters by meter ref
+func (site *Site) GetConsumerCircuits() map[string]string {
+	site.RLock()
+	defer site.RUnlock()
+	return maps.Clone(site.Meters.ConsumerCircuits)
+}
+
+// SetConsumerCircuits sets the circuits of the consumer meters by meter ref
+func (site *Site) SetConsumerCircuits(circuits map[string]string) {
+	site.Lock()
+	defer site.Unlock()
+
+	site.Meters.ConsumerCircuits = circuits
+	if err := settings.SetJson(keys.ConsumerCircuits, circuits); err != nil {
+		site.log.ERROR.Printf("consumer circuits: %v", err)
+	}
+}
+
 // GetConsumerMeterRefs returns the ConsumerMeterRef
 func (site *Site) GetConsumerMeterRefs() []string {
 	site.RLock()
@@ -266,7 +285,11 @@ func (site *Site) activeLoadpoints() []*Loadpoint {
 
 // loadpointsAsCircuitDevices returns the loadpoints as circuit devices
 func (site *Site) loadpointsAsCircuitDevices() []api.CircuitLoad {
-	return lo.Map(site.activeLoadpoints(), func(lp *Loadpoint, _ int) api.CircuitLoad { return lp })
+	res := lo.Map(site.activeLoadpoints(), func(lp *Loadpoint, _ int) api.CircuitLoad { return lp })
+	for _, c := range site.consumerLoads {
+		res = append(res, c)
+	}
+	return res
 }
 
 // Vehicles returns the site vehicles

@@ -369,7 +369,7 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 		// disabled loadpoint has no live instance; delete it with only its own tariff
 		if instance == nil {
 			ref, _ := lp.Config().Other["tariff"].(string)
-			if err := deleteLoadpointTariff(site, ref, config.NameForID(id)); err != nil {
+			if err := deleteUnusedTariff(site, ref, config.NameForID(id)); err != nil {
 				jsonError(w, http.StatusBadRequest, err)
 				return
 			}
@@ -412,7 +412,7 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 			}
 		}
 
-		if err := deleteLoadpointTariff(site, instance.GetTariffRef(), config.NameForID(id)); err != nil {
+		if err := deleteUnusedTariff(site, instance.GetTariffRef(), config.NameForID(id)); err != nil {
 			jsonError(w, http.StatusBadRequest, err)
 			return
 		}
@@ -434,8 +434,8 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 	}
 }
 
-// deleteLoadpointTariff deletes a loadpoint's own tariff unless the site, another loadpoint or a combined tariff uses it
-func deleteLoadpointTariff(site site.API, ref, owner string) error {
+// deleteUnusedTariff deletes an own tariff of a loadpoint or circuit unless the site, another loadpoint, a circuit or a combined tariff uses it
+func deleteUnusedTariff(site site.API, ref, owner string) error {
 	if ref == "" || tariffInUse(ref, owner) {
 		return nil
 	}

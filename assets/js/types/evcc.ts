@@ -1601,6 +1601,8 @@ export interface SiteConfig {
   ext: string[] | null;
   consumer: string[] | null;
   curtail: string[] | null;
+  // circuit of a consumer meter by meter name
+  consumerCircuits?: Record<string, string>;
 }
 
 export type ValueOf<T> = T[keyof T];

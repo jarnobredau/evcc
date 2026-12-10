@@ -15,8 +15,13 @@ test.afterEach(async () => {
   await stop();
 });
 
-async function addTariff(page: Page, title: string, price: string): Promise<void> {
-  const lpModal = page.getByTestId("loadpoint-modal");
+async function addTariff(
+  page: Page,
+  title: string,
+  price: string,
+  modalId = "loadpoint-modal"
+): Promise<void> {
+  const lpModal = page.getByTestId(modalId);
   const tariffModal = page.getByTestId("tariff-modal");
 
   await lpModal.getByRole("button", { name: "Add grid import tariff" }).click();
@@ -158,5 +163,53 @@ test.describe("loadpoint tariff", async () => {
     await restart();
     await page.goto("/#/config");
     await expect(tariffCard).toContainText(["Used by", "Heat pump branch"].join(""));
+  });
+
+  test("own tariff of a circuit", async ({ page }) => {
+    await start();
+    await page.goto("/#/config");
+
+    const circuitsModal = page.getByTestId("circuits-modal");
+    const circuitModal = page.getByTestId("circuit-modal");
+    const tariffCard = page.getByTestId("tariff-loadpoint");
+
+    const newCircuit = async (button: string) => {
+      await circuitsModal.getByRole("button", { name: button }).click();
+      await expectModalVisible(circuitModal);
+      await circuitModal.getByLabel("Title").fill("Heat pump branch");
+      await circuitModal
+        .getByLabel("Circuit", { exact: true })
+        .selectOption({ label: "Static circuit" });
+      await circuitModal.getByLabel("Maximum power").fill("24000");
+      await addTariff(page, "Heat pump tariff", "23", "circuit-modal");
+    };
+
+    await page.getByTestId("circuits").getByRole("button", { name: "edit" }).click();
+    await expectModalVisible(circuitsModal);
+
+    // unsaved circuit takes its new tariff along
+    await newCircuit("Add root circuit");
+    await circuitModal.getByRole("button", { name: "Close" }).click();
+    await expectModalHidden(circuitModal);
+    await expectModalVisible(circuitsModal);
+    await expect(tariffCard).toHaveCount(0);
+
+    // saved circuit keeps it
+    await newCircuit("Add root circuit");
+    await expect(circuitModal.getByLabel("Grid import tariff")).not.toHaveValue("");
+    await circuitModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(circuitModal);
+    await circuitsModal.getByRole("button", { name: "Close" }).last().click();
+    await expectModalHidden(circuitsModal);
+    await expect(tariffCard).toContainText(["Used by", "Heat pump branch"].join(""));
+
+    // deleting the circuit deletes its tariff
+    await page.getByTestId("circuits").getByRole("button", { name: "edit" }).click();
+    await expectModalVisible(circuitsModal);
+    await circuitsModal.getByRole("button", { name: "edit" }).first().click();
+    await expectModalVisible(circuitModal);
+    await circuitModal.getByRole("button", { name: "Delete" }).click();
+    await expectModalHidden(circuitModal);
+    await expect(tariffCard).toHaveCount(0);
   });
 });

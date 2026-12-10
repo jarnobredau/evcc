@@ -167,6 +167,7 @@
       }
     },
     "circuit": {
+      "addTariff": "Netzbezugstarif hinzufügen",
       "addMeter": "Dedizierten Energiezähler hinzufügen",
       "custom": "Benutzerdefinierter Stromkreis",
       "deleteChildrenFirst": "Um diesen Stromkreis zu löschen, müssen zuerst die untergeordneten Stromkreise gelöscht werden.",
@@ -761,6 +762,8 @@
     },
     "meter": {
       "cancel": "Abbrechen",
+      "circuitHelp": "Zählt zum Lastmanagement des Stromkreises und nutzt seinen Netzbezugstarif. Außerhalb des Stromkreises mit PV und Batterie versorgen Solar- und Batteriestrom zuerst die inneren Stromkreise.",
+      "circuitLabel": "Stromkreis",
       "convertToConsumer": {
         "confirm": "Wandelt diesen \"zusätzlichen Zähler\" in einen \"Verbraucher\" um.",
         "link": "In Verbraucher umwandeln"
