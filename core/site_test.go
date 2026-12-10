@@ -261,3 +261,15 @@ func TestSiteSkipsDisabledDevices(t *testing.T) {
 	assert.Error(t, site.updateGridMeter())
 	assert.Empty(t, site.curtailables())
 }
+
+// an unavailable meter reports its error, so its circuit does not count it as 0 W
+func TestCollectMetersNotAvailable(t *testing.T) {
+	m := api.NewMockMeter(gomock.NewController(t))
+	m.EXPECT().CurrentPower().Return(0.0, api.ErrNotAvailable).AnyTimes()
+
+	site := &Site{log: util.NewLogger("foo")}
+	_, errs := site.collectMetersWithErrors("consumer", []config.Device[api.Meter]{
+		config.NewStaticDevice(config.Named{Name: "sauna"}, api.Meter(m)),
+	})
+	require.ErrorIs(t, errs[0], api.ErrNotAvailable)
+}

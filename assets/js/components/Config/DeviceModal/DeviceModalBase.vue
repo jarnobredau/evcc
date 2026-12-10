@@ -401,6 +401,7 @@ export default defineComponent({
 		},
 	},
 	emits: [
+		"save",
 		"added",
 		"updated",
 		"removed",
@@ -1079,6 +1080,7 @@ export default defineComponent({
 			});
 		},
 		handleSave(force: boolean) {
+			this.$emit("save");
 			if (this.isNew) {
 				this.create(force);
 			} else {

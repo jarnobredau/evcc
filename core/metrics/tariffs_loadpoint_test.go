@@ -171,6 +171,15 @@ func testEntity(t *testing.T, group, name string) entity {
 	return e
 }
 
+func findFlow(res FlowResult, from, to string) Flow {
+	for _, f := range res.Flows {
+		if f.From == from && f.To == to {
+			return f
+		}
+	}
+	return Flow{}
+}
+
 func flowsByTitle(res FlowResult) map[string]EntityFlows {
 	byTitle := make(map[string]EntityFlows)
 	for _, e := range res.Entities {
@@ -224,6 +233,114 @@ func TestLoadpointLevelsByCircuit(t *testing.T) {
 	byTitle = flowsByTitle(res)
 	require.Len(t, byTitle["inner"].Flows, 1)
 	assert.Equal(t, PV, byTitle["inner"].Flows[0].From)
+}
+
+func TestConsumerLevelsByCircuit(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	require.NoError(t, SetupSchema())
+
+	pv, grid, home := testEntity(t, PV, PV), testEntity(t, Grid, Grid), testEntity(t, Home, Home)
+	wallbox, sauna := testEntity(t, Loadpoint, "wallbox"), testEntity(t, Consumer, "sauna")
+
+	slot := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+	price := func(v float64) *float64 { return &v }
+
+	// home includes the sauna in an outer circuit: pv serves the rest of home, then the
+	// wallbox inside, the sauna behind the outer meter gets grid at its circuit price
+	require.NoError(t, persist(pv, slot, 2, 0, nil, false))
+	require.NoError(t, persist(home, slot, 2, 0, nil, false))
+	require.NoError(t, persist(wallbox, slot, 1, 0, nil, false))
+	require.NoError(t, persist(sauna, slot, 1, 0, nil, false))
+	require.NoError(t, persist(grid, slot, 1, 0, nil, false))
+	require.NoError(t, PersistTariffs(slot, price(0.35), price(0.07), nil, nil))
+	require.NoError(t, (&Collector{entity: sauna}).PersistGridTariff(slot, price(0.23), 1))
+
+	res, err := QueryFlow(slot, slot.Add(15*time.Minute))
+	require.NoError(t, err)
+	byTitle := flowsByTitle(res)
+
+	require.Len(t, byTitle["wallbox"].Flows, 1)
+	assert.Equal(t, PV, byTitle["wallbox"].Flows[0].From)
+	require.Len(t, byTitle["sauna"].Flows, 1)
+	assert.Equal(t, Grid, byTitle["sauna"].Flows[0].From)
+
+	require.NotNil(t, res.Cost)
+	assert.InDelta(t, 0.23, res.Cost.Import, 1e-9)
+
+	// the home and loadpoint flows follow the levels and carry the sauna's own price
+	assert.InDelta(t, 1, findFlow(res, PV, Loadpoint).Energy, 1e-9)
+	assert.InDelta(t, 1, findFlow(res, Grid, Home).Energy, 1e-9)
+	var cost float64
+	for _, f := range res.Flows {
+		if f.To == Home || f.To == Loadpoint {
+			cost += f.Cost
+		}
+	}
+	assert.InDelta(t, 2*0.07+0.23, cost, 1e-9)
+	assert.InDelta(t, 0.35-0.12/3, res.Cost.AvgGrid, 1e-9)
+}
+
+// overlapping consumer meters with an own price never price more energy than home took from the grid
+func TestOverlappingConsumersOwnPrice(t *testing.T) {
+	for _, own := range []float64{0.05, -0.05} {
+		require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+		require.NoError(t, SetupSchema())
+
+		grid, home := testEntity(t, Grid, Grid), testEntity(t, Home, Home)
+		a, b := testEntity(t, Consumer, "a"), testEntity(t, Consumer, "b")
+
+		slot := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+		require.NoError(t, persist(grid, slot, 0.5, 0, nil, false))
+		require.NoError(t, persist(home, slot, 0.5, 0, nil, false))
+		require.NoError(t, persist(a, slot, 0.4, 0, nil, false))
+		require.NoError(t, persist(b, slot, 0.4, 0, nil, false))
+		require.NoError(t, PersistTariffs(slot, new(0.2), nil, nil, nil))
+		for _, e := range []entity{a, b} {
+			require.NoError(t, (&Collector{entity: e}).PersistGridTariff(slot, new(own), 0))
+		}
+
+		res, err := QueryFlow(slot, slot.Add(15*time.Minute))
+		require.NoError(t, err)
+		require.NotNil(t, res.Cost)
+		assert.InDelta(t, 0.5*own, res.Cost.Import, 1e-9, "own %v", own)
+		assert.InDelta(t, 0.5*own, findFlow(res, Grid, Home).Cost, 1e-9, "own %v", own)
+
+		// each consumer on its own pays its own price
+		byTitle := flowsByTitle(res)
+		assert.InDelta(t, 0.4*own, byTitle["a"].Flows[0].Cost, 1e-9, "own %v", own)
+	}
+}
+
+func TestOuterConsumerAfterBattery(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	require.NoError(t, SetupSchema())
+
+	pv, grid, battery, home := testEntity(t, PV, PV), testEntity(t, Grid, Grid), testEntity(t, Battery, Battery), testEntity(t, Home, Home)
+	wallbox, sauna := testEntity(t, Loadpoint, "wallbox"), testEntity(t, Consumer, "sauna")
+
+	slot := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+
+	// the battery inside charges from pv, the sauna and the wallbox outside get grid
+	require.NoError(t, persist(pv, slot, 1, 0, nil, false))
+	require.NoError(t, persist(battery, slot, 1, 0, nil, false))
+	require.NoError(t, persist(home, slot, 1, 0, nil, false))
+	require.NoError(t, persist(sauna, slot, 1, 0, nil, false))
+	require.NoError(t, persist(wallbox, slot, 1, 0, nil, false))
+	require.NoError(t, persist(grid, slot, 2, 0, nil, false))
+	require.NoError(t, PersistTariffs(slot, new(0.35), new(0.07), nil, nil))
+	for _, e := range []entity{sauna, wallbox} {
+		require.NoError(t, (&Collector{entity: e}).PersistGridTariff(slot, new(0.23), 1))
+	}
+
+	res, err := QueryFlow(slot, slot.Add(15*time.Minute))
+	require.NoError(t, err)
+	assert.InDelta(t, 1, findFlow(res, PV, Battery).Energy, 1e-9)
+	require.NotNil(t, res.Cost)
+	assert.InDelta(t, 2*0.23, res.Cost.Import, 1e-9)
+
+	stock, err := stockAt(slot.Add(15 * time.Minute))
+	require.NoError(t, err)
+	assert.InDelta(t, 0.9, stock.Pv, 1e-9)
 }
 
 func TestSplitSink(t *testing.T) {

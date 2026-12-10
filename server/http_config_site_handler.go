@@ -2,7 +2,9 @@ package server
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +28,8 @@ func siteHandler(site site.API) http.HandlerFunc {
 			Ext      []string `json:"ext"`
 			Consumer []string `json:"consumer"`
 			Curtail  []string `json:"curtail"`
+
+			Circuits map[string]string `json:"consumerCircuits,omitempty"`
 		}{
 			Title:    site.GetTitle(),
 			Grid:     site.GetGridMeterRef(),
@@ -35,6 +39,7 @@ func siteHandler(site site.API) http.HandlerFunc {
 			Aux:      site.GetAuxMeterRefs(),
 			Ext:      site.GetExtMeterRefs(),
 			Consumer: site.GetConsumerMeterRefs(),
+			Circuits: site.GetConsumerCircuits(),
 		}
 
 		jsonWrite(w, res)
@@ -63,6 +68,7 @@ func updateSiteHandler(site site.API) http.HandlerFunc {
 			Ext      *[]string
 			Consumer *[]string
 			Curtail  *[]string
+			Circuits *map[string]string `json:"consumerCircuits"`
 		}
 
 		if err := jsonDecoder(r.Body).Decode(&payload); err != nil {
@@ -126,6 +132,24 @@ func updateSiteHandler(site site.API) http.HandlerFunc {
 
 			site.SetConsumerMeterRefs(*payload.Consumer)
 			setConfigDirty()
+		}
+
+		// applies live to circuits from startup, a new circuit is inactive until the restart its creation requested
+		if payload.Circuits != nil {
+			// a meter no longer in the consumer list drops out, so a stale entry cannot block other assignments
+			circuits := *payload.Circuits
+			consumers := site.GetConsumerMeterRefs()
+			maps.DeleteFunc(circuits, func(meter, circuit string) bool {
+				return circuit == "" || !slices.Contains(consumers, meter)
+			})
+			for _, circuit := range circuits {
+				if _, err := config.Circuits().ByName(circuit); err != nil {
+					jsonError(w, http.StatusBadRequest, err)
+					return
+				}
+			}
+
+			site.SetConsumerCircuits(circuits)
 		}
 
 		if payload.Curtail != nil {
