@@ -663,7 +663,9 @@ test.describe("circuit grid meter", async () => {
       await circuitModal.getByLabel("Maximum power").fill("10000");
       if (generation) {
         await circuitModal.getByRole("button", { name: "Show advanced settings" }).click();
-        await circuitModal.getByRole("radio", { name: "PV and battery in this circuit: yes" }).click();
+        await circuitModal
+          .getByRole("radio", { name: "PV and battery in this circuit: yes" })
+          .click();
       }
       await circuitModal.getByRole("button", { name: "Save" }).click();
       await expectModalHidden(circuitModal);

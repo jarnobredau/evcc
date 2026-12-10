@@ -142,7 +142,9 @@ test.describe("loadpoint tariff", async () => {
     await addDemoCharger(page, LoadpointType.Charging);
     await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
     await expect(inherited).toHaveCount(0);
-    await lpModal.getByLabel("Circuit", { exact: true }).selectOption({ label: "Heat pump branch" });
+    await lpModal
+      .getByLabel("Circuit", { exact: true })
+      .selectOption({ label: "Heat pump branch" });
     await expect(inherited).toHaveText(
       "Without an own tariff, Heat pump tariff · 23.0 ct/kWh from circuit Heat pump branch applies."
     );

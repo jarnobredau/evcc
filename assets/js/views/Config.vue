@@ -1939,9 +1939,7 @@ export default defineComponent({
 		loadpointTariffTags(name: string): DeviceTags {
 			const usedBy = [
 				...this.loadpoints.filter((lp) => lp.tariff === name).map((lp) => lp.title),
-				...this.circuits
-					.filter((c) => c.config?.tariff === name)
-					.map(circuitTitle),
+				...this.circuits.filter((c) => c.config?.tariff === name).map(circuitTitle),
 			].join(", ");
 			return {
 				...this.deviceTags("tariff", name),

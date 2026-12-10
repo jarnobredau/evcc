@@ -181,7 +181,10 @@
 								{{ $t("config.loadpoint.addTariff") }}
 							</button>
 							<template v-if="inheritedTariff" #footer>
-								<div class="form-text evcc-gray" data-testid="loadpoint-tariff-inherited">
+								<div
+									class="form-text evcc-gray"
+									data-testid="loadpoint-tariff-inherited"
+								>
 									{{ inheritedTariff }}
 								</div>
 							</template>
