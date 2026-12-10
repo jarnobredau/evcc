@@ -1502,6 +1502,10 @@ func configureSiteAndLoadpoints(conf *globalconfig.All) (*core.Site, error) {
 func validateCircuits(loadpoints []*core.Loadpoint) error {
 	var hasRoot bool
 
+	if gen := circuit.GenerationCircuits(); len(gen) > 1 {
+		log.WARN.Printf("multiple circuits with solar and battery, using %s", gen[0].GetTitle())
+	}
+
 CONTINUE:
 	for _, dev := range config.Circuits().Devices() {
 		instance := dev.Instance()

@@ -1,6 +1,7 @@
 package circuit
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -208,4 +209,12 @@ func TestCircuitPowersFailure(t *testing.T) {
 	require.ErrorContains(t, pc.Update(nil), "circuit powers")
 	assert.Equal(t, 5.0, c.GetMaxPhaseCurrent(), "unsigned current")
 	assert.Equal(t, 1000.0, pc.GetChargePower(), "parent updated")
+}
+
+func TestCircuitGeneration(t *testing.T) {
+	for value, expected := range map[string]bool{"false": false, "true": true} {
+		c, err := NewConfigurableFromConfig(context.Background(), map[string]any{"title": "house", "generation": value})
+		require.NoError(t, err)
+		assert.Equal(t, expected, c.(*Circuit).HasGeneration(), value)
+	}
 }

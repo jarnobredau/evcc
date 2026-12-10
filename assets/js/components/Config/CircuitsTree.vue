@@ -40,8 +40,8 @@
 							class="ms-auto me-2 evcc-gray small tabular d-flex gap-1 min-w-0"
 						>
 							<span class="text-nowrap">{{ limitsLabel }}</span>
-							<span v-if="limitsLabel && meterLabel" aria-hidden="true">·</span>
-							<span class="text-truncate">{{ meterLabel }}</span>
+							<span v-if="limitsLabel && detailsLabel" aria-hidden="true">·</span>
+							<span class="text-truncate">{{ detailsLabel }}</span>
 						</span>
 					</button>
 					<DeviceCardEditIcon :editable="true" @edit="editCircuit" />
@@ -196,6 +196,12 @@ export default {
 			if (maxpower > 0) parts.push(this.fmtW(maxpower, this.POWER_UNIT.AUTO));
 			if (maxcurrent > 0) parts.push(`${this.fmtNumber(maxcurrent, 0)} A`);
 			return parts.join(" · ");
+		},
+		detailsLabel(): string {
+			const generation = String(this.circuitsTree?.config.generation) === "true";
+			return [this.meterLabel, generation && this.$t("config.circuits.generation")]
+				.filter(Boolean)
+				.join(" · ");
 		},
 		meterLabel(): string {
 			if (!this.circuitsTree) return "";

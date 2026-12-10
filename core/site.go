@@ -71,6 +71,7 @@ type Site struct {
 
 	// meters
 	circuit        api.Circuit                // Circuit
+	genCircuit     api.Circuit                // circuit with PV and battery as of startup, like the circuit tree
 	hems           api.HEMS                   // HEMS (set by configureHEMS at boot)
 	gridMeter      config.Device[api.Meter]   // Grid usage meter
 	pvMeters       []config.Device[api.Meter] // PV generation meters
@@ -266,6 +267,7 @@ func (site *Site) Boot(log *util.Logger, loadpoints []*Loadpoint, tariffs *tarif
 	if c := circuit.Root(); c != nil {
 		site.circuit = c
 	}
+	site.genCircuit = siteGenerationCircuit()
 
 	// grid meter
 	if site.Meters.GridMeterRef != "" {
@@ -1466,19 +1468,21 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 	pvShareHome, batteryShareHome := site.sourceShares(0, homePower)
 	pvShareLoadpoints, batteryShareLoadpoints := site.sourceShares(nonChargePower, nonChargePower+totalChargePower)
 	autarkyLoadpoints := autarky(pvShareLoadpoints, batteryShareLoadpoints, state.battery.PvShare)
+	shares := site.loadpointSourceShares(nonChargePower)
 
 	// TODO
 	if lp != nil {
+		s := shares[lp]
 		lp.Update(
 			site.loadpointSitePower(lp, res), state.battery.Power, site.loadpointRates(lp, consumption), feedin, res.batteryBuffered, res.batteryStart,
-			autarkyLoadpoints,
-			site.effectivePrice(site.loadpointGridTariff(lp), pvShareLoadpoints, batteryShareLoadpoints, state.battery.Price),
-			site.effectiveCo2(pvShareLoadpoints, batteryShareLoadpoints, state.battery.Co2),
+			autarky(s.pv, s.battery, state.battery.PvShare),
+			site.effectivePrice(site.loadpointGridTariff(lp), s.pv, s.battery, state.battery.Price),
+			site.effectiveCo2(s.pv, s.battery, state.battery.Co2),
 			site.dimState,
 		)
 	}
 
-	site.publishTariffs(pvShareHome, batteryShareHome, pvShareLoadpoints, batteryShareLoadpoints)
+	site.publishTariffs(pvShareHome, batteryShareHome, pvShareLoadpoints, batteryShareLoadpoints, shares)
 
 	if telemetry.Enabled() && totalChargePower > standbyPower {
 		go telemetry.UpdateChargeProgress(site.log, totalChargePower, autarkyLoadpoints, len(site.activeLoadpoints()))
@@ -1544,7 +1548,7 @@ func (site *Site) prepare() {
 	}
 
 	site.publishVehicles()
-	site.publishTariffs(0, 0, 0, 0)
+	site.publishTariffs(0, 0, 0, 0, nil)
 	vehicle.Publish = site.publishVehicles
 	vehicle.Owner = site.coordinator.Owner
 }

@@ -251,6 +251,10 @@ test.describe("circuit", async () => {
       .getByLabel("Circuit", { exact: true })
       .selectOption({ label: "Static circuit" });
     await circuitModal.getByLabel("Maximum current").fill("10");
+    await circuitModal.getByRole("button", { name: "Show advanced settings" }).click();
+    await circuitModal
+      .getByRole("radio", { name: "Solar and battery in this circuit: yes" })
+      .click();
     await circuitModal.getByRole("button", { name: "Save" }).click();
     await expectModalHidden(circuitModal);
     await expectModalVisible(circuitsModal);
@@ -298,6 +302,12 @@ test.describe("circuit", async () => {
     // editing the root keeps the published hierarchy intact before restart
     await page.getByTestId("circuits").getByRole("button", { name: "edit" }).click();
     await expectModalVisible(circuitsModal);
+    await expect(circuitsModal.getByRole("button", { name: "Circuit Child" })).toContainText(
+      "Solar & battery"
+    );
+    await expect(circuitsModal.getByRole("button", { name: "Circuit Main" })).not.toContainText(
+      "Solar & battery"
+    );
     await circuitsModal.getByRole("button", { name: "edit" }).first().click();
     await expectModalVisible(circuitModal);
     await circuitModal.getByLabel("Title").fill("Main renamed");

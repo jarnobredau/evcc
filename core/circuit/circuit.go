@@ -29,8 +29,9 @@ type Circuit struct {
 	meter    api.Meter     // meter to determine current power
 	timeout  time.Duration
 
-	tariffRef string // grid tariff of the loadpoints in this circuit, resolved on use
-	parentRef string
+	tariffRef  string // grid tariff of the loadpoints in this circuit, resolved on use
+	parentRef  string
+	generation bool
 
 	maxCurrent    float64                 // max allowed current
 	maxPower      float64                 // max allowed power
@@ -57,6 +58,7 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.C
 		ParentRef     string         `mapstructure:"parent"` // parent circuit reference
 		MeterRef      string         `mapstructure:"meter"`  // meter reference
 		TariffRef     string         `mapstructure:"tariff"` // grid tariff reference
+		Generation    bool           // PV and battery are connected inside this circuit
 		MaxCurrent    float64        // the max allowed current
 		MaxPower      float64        // the max allowed power
 		GetMaxCurrent *plugin.Config // dynamic max allowed current
@@ -89,6 +91,7 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.C
 		return nil, err
 	}
 	circuit.tariffRef, circuit.parentRef = cc.TariffRef, cc.ParentRef
+	circuit.generation = cc.Generation
 
 	circuit.getMaxPower, err = cc.GetMaxPower.FloatGetter(ctx)
 	if err != nil {
@@ -159,6 +162,22 @@ func (c *Circuit) GetTariffRef() string {
 // GetParentRef returns the parent circuit reference
 func (c *Circuit) GetParentRef() string {
 	return c.parentRef
+}
+
+// HasGeneration returns whether PV and battery are connected inside this circuit
+func (c *Circuit) HasGeneration() bool {
+	return c.generation
+}
+
+// GenerationCircuits returns the configured circuits holding PV and battery
+func GenerationCircuits() []api.Circuit {
+	var res []api.Circuit
+	for _, dev := range config.Circuits().Devices() {
+		if c, ok := dev.Instance().(interface{ HasGeneration() bool }); ok && c.HasGeneration() {
+			res = append(res, dev.Instance())
+		}
+	}
+	return res
 }
 
 // GetParent returns the parent circuit
