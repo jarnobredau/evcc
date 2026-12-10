@@ -42,6 +42,7 @@ func getLoadpointDynamicConfig(lp loadpoint.API) loadpoint.DynamicConfig {
 		SmartFeedInPriorityLimit: lp.GetSmartFeedInPriorityLimit(),
 		SolarShare:               lp.GetSolarShare(),
 		DemandPredictor:          lp.GetDemandPredictor(),
+		Tariff:                   lp.GetTariffRef(),
 		Thresholds:               lp.GetThresholds(),
 		Soc:                      lp.GetSocConfig(),
 		UI:                       lp.GetUI(),
@@ -255,7 +256,7 @@ func newLoadpointHandler() http.HandlerFunc {
 }
 
 // updateLoadpointHandler returns a device configurations by class
-func updateLoadpointHandler() http.HandlerFunc {
+func updateLoadpointHandler(site site.API) http.HandlerFunc {
 	h := config.Loadpoints()
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -300,6 +301,7 @@ func updateLoadpointHandler() http.HandlerFunc {
 		}
 
 		other := configurable.Config().Other
+		oldTariff, _ := other["tariff"].(string)
 		if err := mergo.Merge(&other, src, mergo.WithOverride); err != nil {
 			jsonError(w, http.StatusBadRequest, err)
 			return
@@ -337,6 +339,13 @@ func updateLoadpointHandler() http.HandlerFunc {
 			}
 		}
 
+		if ref, _ := configurable.Config().Other["tariff"].(string); ref != oldTariff {
+			if err := deleteLoadpointTariff(site, oldTariff, config.NameForID(id)); err != nil {
+				jsonError(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+
 		setConfigDirty()
 
 		w.WriteHeader(http.StatusOK)
@@ -359,6 +368,12 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 		// cleanup references
 		lp, err := configurableDevice(config.NameForID(id), h)
 		if err != nil {
+			jsonError(w, http.StatusBadRequest, err)
+			return
+		}
+
+		ref, _ := lp.Config().Other["tariff"].(string)
+		if err := deleteLoadpointTariff(site, ref, config.NameForID(id)); err != nil {
 			jsonError(w, http.StatusBadRequest, err)
 			return
 		}
@@ -419,5 +434,51 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 		}
 
 		jsonWrite(w, res)
+	}
+}
+
+// deleteLoadpointTariff deletes a loadpoint's own tariff unless the site, another loadpoint or a combined tariff uses it
+func deleteLoadpointTariff(site site.API, ref, owner string) error {
+	if ref == "" || tariffInUse(ref, owner) {
+		return nil
+	}
+
+	dev, err := configurableDevice(ref, config.Tariffs())
+	if err != nil {
+		return nil
+	}
+
+	if err := deleteDevice(dev.ID(), config.Tariffs()); err != nil {
+		return err
+	}
+
+	deleteOwnedDevices(site, templates.Tariff, dev.Config())
+
+	return nil
+}
+
+// cleanupLoadpointTariffRef removes a deleted tariff from all loadpoints
+func cleanupLoadpointTariffRef(name string) {
+	for _, dev := range config.Loadpoints().Devices() {
+		conf := dev.Config()
+		if conf.Other["tariff"] != name {
+			continue
+		}
+
+		if lp := dev.Instance(); lp != nil {
+			lp.SetTariffRef("")
+			continue
+		}
+
+		// disabled loadpoint keeps the reference in its stored config
+		configurable, ok := dev.(config.ConfigurableDevice[loadpoint.API])
+		if !ok {
+			continue
+		}
+
+		delete(conf.Other, "tariff")
+		if err := configurable.Update(conf.Other, nil); err != nil {
+			log.ERROR.Printf("cleanup tariff reference %s: %v", conf.Name, err)
+		}
 	}
 }

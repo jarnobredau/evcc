@@ -49,6 +49,15 @@ export function expandForecast(forecast?: Forecast): UiForecast {
   };
 }
 
+// A charging point or heater with its own grid import tariff plans against its own rates
+export function loadpointForecast(
+  forecast: UiForecast | undefined,
+  ownRates?: ForecastSlot[] | null
+): UiForecast | undefined {
+  if (!ownRates) return forecast;
+  return { ...forecast, planner: expandSlots(ownRates) };
+}
+
 // return only slots that are on a given date, ignores slots that are in the past
 export function filterEntriesByDate(
   entries: UiTimeseriesEntry[],

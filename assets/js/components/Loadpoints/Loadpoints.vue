@@ -18,8 +18,6 @@
 					v-bind="loadpoint"
 					data-testid="loadpoint"
 					:vehicles="vehicles"
-					:smartCostType="smartCostType"
-					:smartCostAvailable="smartCostAvailable"
 					:smartFeedInPriorityAvailable="smartFeedInPriorityAvailable"
 					:tariffGrid="tariffGrid"
 					:tariffCo2="tariffCo2"
@@ -32,7 +30,7 @@
 					:batteryConfigured="batteryConfigured"
 					:batterySoc="batterySoc"
 					:batteryMode="batteryMode"
-					:forecast="forecast"
+					:forecast="forecastOf(loadpoint)"
 					class="h-100"
 					:class="{ 'loadpoint-unselected': !selected(loadpoint.id) }"
 					@click="goTo(loadpoint.id)"
@@ -65,7 +63,6 @@
 				ref="chargingPlanModal"
 				:loadpoints="loadpoints"
 				:vehicles="vehicles"
-				:smartCostType="smartCostType"
 				:currency="currency"
 				:forecast="forecast"
 			/>
@@ -76,8 +73,6 @@
 				:currency="currency"
 				:tariffGrid="tariffGrid"
 				:smartFeedInPriorityAvailable="smartFeedInPriorityAvailable"
-				:smartCostAvailable="smartCostAvailable"
-				:smartCostType="smartCostType"
 				:battery-configured="batteryConfigured"
 				:forecast="forecast"
 				:voltage="voltage"
@@ -97,7 +92,6 @@ import Dropdown from "bootstrap/js/dist/dropdown";
 import { defineComponent, type PropType } from "vue";
 import type {
 	UiLoadpoint,
-	SMART_COST_TYPE,
 	Timeout,
 	Vehicle,
 	BATTERY_MODE,
@@ -107,6 +101,7 @@ import type {
 } from "@/types/evcc";
 import ChargingPlanModal from "../ChargingPlans/ChargingPlanModal.vue";
 import SettingsModal from "../Loadpoints/SettingsModal.vue";
+import { loadpointForecast } from "@/utils/forecast";
 
 export default defineComponent({
 	name: "Loadpoints",
@@ -114,8 +109,6 @@ export default defineComponent({
 	props: {
 		loadpoints: { type: Array as PropType<UiLoadpoint[]>, default: () => [] },
 		vehicles: { type: Array as PropType<Vehicle[]> },
-		smartCostType: String as PropType<SMART_COST_TYPE>,
-		smartCostAvailable: Boolean,
 		smartFeedInPriorityAvailable: Boolean,
 		tariffGrid: Number,
 		tariffCo2: Number,
@@ -189,6 +182,9 @@ export default defineComponent({
 		this.resizeObserver?.disconnect();
 	},
 	methods: {
+		forecastOf(loadpoint: UiLoadpoint) {
+			return loadpointForecast(this.forecast, loadpoint.smartCostRates);
+		},
 		indexById(id: string | undefined) {
 			const index = this.loadpoints.findIndex((lp) => lp.id === id);
 			return index === -1 ? 0 : index;

@@ -632,6 +632,29 @@ func cleanupTariffRef(name string) {
 	settings.SetJson(keys.TariffRefs, refs)
 }
 
+// tariffInUse reports whether the site or a loadpoint other than except references the tariff
+func tariffInUse(name, except string) bool {
+	var refs globalconfig.TariffRefs
+	if err := settings.Json(keys.TariffRefs, &refs); err == nil && slices.Contains(slices.Collect(refs.Used()), name) {
+		return true
+	}
+
+	for _, dev := range config.Loadpoints().Devices() {
+		if conf := dev.Config(); conf.Name != except && conf.Other["tariff"] == name {
+			return true
+		}
+	}
+
+	// part of a combined tariff
+	for _, dev := range config.Tariffs().Devices() {
+		if slices.Contains(config.DeviceRefs(templates.Tariff, dev.Config())[templates.Tariff], name) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // deleteMeter deletes a meter and removes all references to it
 func deleteMeter(site site.API, id int) error {
 	err := deleteDevice(id, config.Meters())
@@ -837,6 +860,7 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 			// cleanup references
 			if err == nil {
 				cleanupTariffRef(config.NameForID(id))
+				cleanupLoadpointTariffRef(config.NameForID(id))
 			}
 
 		case templates.Messenger:
