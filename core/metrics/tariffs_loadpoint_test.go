@@ -141,6 +141,39 @@ func TestLoadpointLevelsByCircuit(t *testing.T) {
 	assert.InDelta(t, 0.5*0.23+0.5*0.35, res.Cost.Import, 1e-9)
 }
 
+func TestConsumerLevelsByCircuit(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	require.NoError(t, SetupSchema())
+
+	pv, grid, home := testEntity(t, PV, PV), testEntity(t, Grid, Grid), testEntity(t, Home, Home)
+	wallbox, sauna := testEntity(t, Loadpoint, "wallbox"), testEntity(t, Consumer, "sauna")
+
+	slot := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+	price := func(v float64) *float64 { return &v }
+
+	// home includes the sauna in an outer circuit: pv serves the rest of home, then the
+	// wallbox inside, the sauna behind the outer meter gets grid at its circuit price
+	require.NoError(t, persist(pv, slot, 2, 0, nil, false))
+	require.NoError(t, persist(home, slot, 2, 0, nil, false))
+	require.NoError(t, persist(wallbox, slot, 1, 0, nil, false))
+	require.NoError(t, persist(sauna, slot, 1, 0, nil, false))
+	require.NoError(t, persist(grid, slot, 1, 0, nil, false))
+	require.NoError(t, PersistTariffs(slot, price(0.35), price(0.07), nil, nil))
+	require.NoError(t, (&Collector{entity: sauna}).PersistGridTariff(slot, price(0.23), 1))
+
+	res, err := QueryFlow(slot, slot.Add(15*time.Minute))
+	require.NoError(t, err)
+	byTitle := flowsByTitle(res)
+
+	require.Len(t, byTitle["wallbox"].Flows, 1)
+	assert.Equal(t, PV, byTitle["wallbox"].Flows[0].From)
+	require.Len(t, byTitle["sauna"].Flows, 1)
+	assert.Equal(t, Grid, byTitle["sauna"].Flows[0].From)
+
+	require.NotNil(t, res.Cost)
+	assert.InDelta(t, 0.23, res.Cost.Import, 1e-9)
+}
+
 func TestSplitSink(t *testing.T) {
 	// own energy first, scaled to the covered part of the metered energy
 	res := splitSink([3]float64{1, 0, 0.5}, map[int]float64{0: 1, 1: 1})

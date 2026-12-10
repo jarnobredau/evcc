@@ -6,6 +6,7 @@ import (
 
 	"github.com/evcc-io/evcc/api"
 	"github.com/evcc-io/evcc/core/loadpoint"
+	"github.com/evcc-io/evcc/core/types"
 	"github.com/evcc-io/evcc/tariff"
 	"github.com/evcc-io/evcc/util"
 	"github.com/evcc-io/evcc/util/config"
@@ -163,6 +164,57 @@ func TestLoadpointLevelByCircuit(t *testing.T) {
 	// marked root: everything is inside
 	assert.Equal(t, 0, site.loadpointLevel(z1, heatpump))
 	assert.Equal(t, 0, site.loadpointLevel(z1, loose))
+}
+
+// phaseMeter is a meter with phase currents
+type phaseMeter [3]float64
+
+func (phaseMeter) CurrentPower() (float64, error)                 { return 0, nil }
+func (m phaseMeter) Currents() (float64, float64, float64, error) { return m[0], m[1], m[2], nil }
+
+func TestConsumerInCircuit(t *testing.T) {
+	config.Reset()
+	t.Cleanup(config.Reset)
+
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice(config.Named{Name: "heatpump"}, fixedTariff(t, 0.23))))
+
+	z1 := &circuitStub{}
+	house := &circuitStub{parent: z1, generation: true}
+	garage := &circuitStub{parent: house}
+	heat := &circuitStub{parent: z1, ref: "heatpump"}
+	for name, c := range map[string]api.Circuit{"z1": z1, "house": house, "garage": garage, "heat": heat} {
+		require.NoError(t, config.Circuits().Add(config.NewStaticDevice(config.Named{Name: name}, c)))
+	}
+
+	site := &Site{
+		log:     util.NewLogger("foo"),
+		tariffs: &tariff.Tariffs{Grid: fixedTariff(t, 0.35)},
+	}
+	site.consumerCircuits = map[string]string{"sauna": "heat", "fridge": "garage", "gone": "missing"}
+
+	// only meters with an existing circuit count, the current is the highest phase, else the power on one phase
+	meter := func(name string, m api.Meter) config.Device[api.Meter] {
+		return config.NewStaticDevice(config.Named{Name: name}, m)
+	}
+	loads := site.consumerCircuitLoads(
+		[]config.Device[api.Meter]{meter("sauna", phaseMeter{2, -6, 3}), meter("fridge", struct{ api.Meter }{}), meter("gone", nil), meter("free", nil)},
+		[]types.Measurement{{Name: "sauna", Power: 1500}, {Name: "fridge", Power: 460}, {Name: "gone", Power: 9}, {Name: "free", Power: 9}},
+	)
+	require.Len(t, loads, 2)
+	assert.Equal(t, consumerLoad{ref: "sauna", circuit: heat, power: 1500, current: 6}, loads[0])
+	assert.Equal(t, 2.0, loads[1].current)
+
+	assert.NotNil(t, site.ownGridTariff(loads[0]))
+
+	// the outer sauna leaves the home power: 2 kW pv after the rest of home cover the wallbox
+	wallbox := &Loadpoint{circuit: garage, chargePower: 2000}
+	site.pvPower = 3000
+	site.loadpoints = []*Loadpoint{wallbox}
+	site.consumerLoads = loads
+	assert.InDelta(t, 1, site.loadpointGreenShares(2500)[wallbox], 1e-9)
+
+	// circuits sum the consumers with the loadpoints
+	assert.Len(t, site.circuitLoads(), 3)
 }
 
 // rateTariff is a tariff with given rates and type

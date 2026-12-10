@@ -504,16 +504,23 @@ func accumulate(from, to time.Time, stock batStock) (*flowAcc, error) {
 	return acc, nil
 }
 
-// addSlot attributes one slot, loadpoints with an own grid price pay it for their grid share
+// addSlot attributes one slot, loadpoints and consumers with an own grid price pay it for their grid share
 func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]lpSlot) {
+	// consumers in an outer circuit are part of home but leave the house branch
+	outer := func(se slotEnergy) bool { return se.Group != Loadpoint && lps[se.Id].level > 0 }
+
 	// the slot's loadpoints add up to their sink, by meter level own energy reaches inner levels first
 	levels := make(map[int]float64)
+	var outerHome float64
 	for _, se := range slotEntities {
 		if se.Group == Loadpoint {
 			s.Loadpoint += se.energy
 			if se.energy > 0 {
 				levels[lps[se.Id].level] += se.energy
 			}
+		} else if se.energy > 0 && outer(se) {
+			levels[lps[se.Id].level] += se.energy
+			outerHome += se.energy
 		}
 	}
 
@@ -550,28 +557,41 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 
 	gi := slices.Index(flowSources, Grid)
 	var delta, baseline float64 // grid import cost and reference price difference of own prices
-	sinks := splitSink(lpSink, levels)
+
+	// outer consumers hand their part of the home sink to the levels
+	innerHome, innerSink, pool := s.Home, homeSink, lpSink
+	if outerHome > 0 {
+		innerHome = max(0, s.Home-outerHome)
+		parts := splitSink(homeSink, map[int]float64{0: innerHome, 1: outerHome})
+		innerSink = parts[0]
+		for i := range pool {
+			pool[i] += parts[1][i]
+		}
+	}
+	sinks := splitSink(pool, levels)
 
 	var tracked float64
 	for _, se := range slotEntities {
+		ls := lps[se.Id]
+		to, sink, energy := Loadpoint, sinks[ls.level], levels[ls.level]
 		if se.Group != Loadpoint {
-			se.share(s, se.energy, homeSink, s.Home)
-			tracked += se.energy
-			continue
+			to = Home
+			if !outer(se) {
+				sink, energy = innerSink, innerHome
+				tracked += se.energy
+			}
 		}
 
-		ls := lps[se.Id]
-		sink, energy := sinks[ls.level], levels[ls.level]
 		se.share(s, se.energy, sink, energy)
 		if ls.grid != nil && s.Grid != nil && energy > 0 {
 			d := se.energy * sink[gi] / energy * (*ls.grid - *s.Grid)
 			se.Flows[gi].Cost += d
+			acc.Flows[gi][slices.Index(flowSinks, to)].Cost += d
 			delta += d
 			baseline += se.energy * (*ls.grid - *s.Grid)
 		}
 	}
-	acc.Flows[gi][slices.Index(flowSinks, Loadpoint)].Cost += delta
-	acc.Others.share(s, max(0, s.Home-tracked), homeSink, s.Home)
+	acc.Others.share(s, max(0, innerHome-tracked), innerSink, innerHome)
 
 	if s.Grid != nil {
 		acc.Cost.Import += s.GridIn**s.Grid + delta

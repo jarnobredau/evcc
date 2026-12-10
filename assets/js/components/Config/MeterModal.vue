@@ -103,6 +103,21 @@
 					@change="extMeterUsageChanged"
 				/>
 			</FormRow>
+			<FormRow
+				v-if="showCircuit"
+				id="meterParamCircuit"
+				:label="$t('config.meter.circuitLabel')"
+				:help="$t('config.meter.circuitHelp')"
+				optional
+			>
+				<PropertyField
+					id="meterParamCircuit"
+					v-model="circuit"
+					type="Choice"
+					class="me-2"
+					:choice="circuitChoices"
+				/>
+			</FormRow>
 		</template>
 
 		<template #after-test>
@@ -120,13 +135,19 @@
 </template>
 
 <script lang="ts">
-import { defineComponent } from "vue";
+import { defineComponent, type PropType } from "vue";
 import FormRow from "./FormRow.vue";
 import PropertyField from "./PropertyField.vue";
 import NewDeviceButton from "./NewDeviceButton.vue";
 import DeviceModalBase from "./DeviceModal/DeviceModalBase.vue";
 import { ICONS } from "../VehicleIcon/VehicleIcon.vue";
-import { ConfigType, type MeterType, type MeterTemplateUsage } from "@/types/evcc";
+import {
+	ConfigType,
+	type ConfigCircuit,
+	type MeterType,
+	type MeterTemplateUsage,
+} from "@/types/evcc";
+import { circuitOptions } from "@/utils/circuits";
 import {
 	type DeviceValues,
 	type Template,
@@ -167,11 +188,17 @@ export default defineComponent({
 	},
 	props: {
 		isSponsor: Boolean,
+		circuits: { type: Array as PropType<ConfigCircuit[]>, default: () => [] },
+		consumerCircuits: {
+			type: Object as PropType<Record<string, string>>,
+			default: () => ({}),
+		},
 	},
 	emits: ["changed", "disable", "close"],
 	data() {
 		return {
 			extMeterUsage: "charge" as MeterTemplateUsage,
+			circuit: "",
 			selectedTemplate: null as string | null,
 			iconChoices: ICONS,
 			initialValues,
@@ -240,6 +267,12 @@ export default defineComponent({
 		isNew(): boolean {
 			return this.id === undefined;
 		},
+		showCircuit(): boolean {
+			return this.selectedType === "consumer" && this.circuits.length > 0;
+		},
+		circuitChoices() {
+			return circuitOptions(this.circuits);
+		},
 		canConvertToConsumer(): boolean {
 			return !this.isNew && this.selectedType === "ext" && this.extMeterUsage === "charge";
 		},
@@ -260,6 +293,7 @@ export default defineComponent({
 			if (this.selectedType === "ext" && values.usage) {
 				this.extMeterUsage = values.usage;
 			}
+			this.circuit = this.consumerCircuits[`db:${this.id}`] ?? "";
 		},
 		selectType(type: string) {
 			replaceModal("meter", { id: this.id, type: type as MeterType });
@@ -321,7 +355,7 @@ export default defineComponent({
 		},
 		async emitChanged(action: "added" | "updated" | "removed", name?: string) {
 			const type = this.selectedType;
-			const result = { action, name, type };
+			const result = { action, name: name ?? `db:${this.id}`, type, circuit: this.circuit };
 			this.$emit("changed", result);
 		},
 		async convertToConsumer() {
@@ -331,6 +365,7 @@ export default defineComponent({
 		},
 		handleClose() {
 			this.extMeterUsage = "charge";
+			this.circuit = "";
 			this.$emit("close");
 		},
 	},

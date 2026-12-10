@@ -1614,6 +1614,7 @@ export interface SiteConfig {
   ext: string[] | null;
   consumer: string[] | null;
   curtail: string[] | null;
+  consumerCircuits?: Record<string, string>;
 }
 
 export type ValueOf<T> = T[keyof T];
