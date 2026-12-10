@@ -1011,6 +1011,8 @@ export default {
 						circuit: circuitTitle(circuit),
 					});
 				}
+				// the circuit with PV and battery inherits no tariff from outside
+				if (String(circuit.config?.generation) === "true") return "";
 				const parent = circuit.config?.parent;
 				name = typeof parent === "string" ? parent : undefined;
 			}

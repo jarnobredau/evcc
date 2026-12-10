@@ -129,11 +129,15 @@ type tariffCircuit interface {
 	GetTariffRef() string
 }
 
-// circuitTariffRef returns the tariff reference of the circuit or its nearest parent with a tariff
+// circuitTariffRef returns the tariff reference of the circuit or its nearest parent with a tariff.
+// The circuit with PV and battery sits behind its own meter and inherits no tariff from outside.
 func circuitTariffRef(c api.Circuit) string {
 	for ; c != nil; c = c.GetParent() {
 		if tc, ok := c.(tariffCircuit); ok && tc.GetTariffRef() != "" {
 			return tc.GetTariffRef()
+		}
+		if gc, ok := c.(interface{ HasGeneration() bool }); ok && gc.HasGeneration() {
+			return ""
 		}
 	}
 	return ""

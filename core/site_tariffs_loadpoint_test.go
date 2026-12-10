@@ -126,6 +126,14 @@ func TestCircuitGridTariff(t *testing.T) {
 	plain := &Loadpoint{circuit: &circuitStub{}}
 	assert.Empty(t, loadpointTariffRef(plain))
 	assert.InDelta(t, 0.35, price(plain), 1e-9)
+
+	// Z1 bills heat pump and wallbox, the house with PV and battery behind Z2 keeps the site tariff
+	house := &circuitStub{parent: root, generation: true}
+	wallbox := &Loadpoint{circuit: root}
+	inside := &Loadpoint{circuit: &circuitStub{parent: house}}
+	assert.InDelta(t, 0.23, price(wallbox), 1e-9)
+	assert.Empty(t, loadpointTariffRef(inside))
+	assert.InDelta(t, 0.35, price(inside), 1e-9)
 }
 
 func TestLoadpointGreenShares(t *testing.T) {
