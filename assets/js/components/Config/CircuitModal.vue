@@ -10,7 +10,7 @@
 		:on-template-change="handleTemplateChange"
 		:filter-template-params="filterTemplateParams"
 		:transform-api-data="transformApiData"
-		:preserve-on-template-change="['deviceTitle', 'parent', 'meter']"
+		:preserve-on-template-change="['deviceTitle', 'parent', 'meter', 'tariff']"
 		:hide-delete="hasChildren"
 		hide-disable
 		@reset="resetMeterSelection"
@@ -97,6 +97,22 @@
 						{{ $t("config.circuit.addMeter") }}
 					</button>
 				</FormRow>
+				<FormRow
+					v-if="showTariff(values)"
+					id="circuitParamTariff"
+					:label="$t('config.circuit.tariffLabel')"
+					:help="$t('config.circuit.tariffHelp')"
+					optional
+				>
+					<PropertyField
+						id="circuitParamTariff"
+						v-model="values.tariff"
+						type="Choice"
+						size="w-100"
+						class="me-2"
+						:choice="tariffOptions"
+					/>
+				</FormRow>
 			</div>
 		</template>
 		<template v-if="hasChildren" #after-test>
@@ -146,6 +162,10 @@ export default defineComponent({
 			default: () => [],
 		},
 		gridMeter: { type: Object as PropType<ConfigMeter> },
+		tariffOptions: {
+			type: Array as PropType<{ key: string; name: string }[]>,
+			default: () => [],
+		},
 	},
 	data() {
 		return {
@@ -239,7 +259,12 @@ export default defineComponent({
 			}
 		},
 		filterTemplateParams(params: TemplateParam[]): TemplateParam[] {
-			return params.filter((p) => !["parent", "meter"].includes(p.Name));
+			return params.filter((p) => !["parent", "meter", "tariff"].includes(p.Name));
+		},
+		// custom circuits set the tariff in their yaml
+		showTariff(values: DeviceValues): boolean {
+			if (values.type === ConfigType.Custom) return false;
+			return this.tariffOptions.length > 0 || !!values["tariff"];
 		},
 		parentTitle(name: string): string {
 			return this.circuits.find((c) => c.name === name)?.deviceTitle || name;
@@ -248,6 +273,7 @@ export default defineComponent({
 			// always sent, so a parent inside custom yaml cannot break the hierarchy
 			data["parent"] = data["parent"] ?? "";
 			if (!data["meter"]) delete data["meter"];
+			if (!data["tariff"]) delete data["tariff"];
 			return data;
 		},
 		async createMeter(values: { meter?: string }) {

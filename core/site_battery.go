@@ -332,7 +332,7 @@ func (site *Site) tariffRates(usage api.TariffUsage) (api.Rates, error) {
 
 // dynamicRates returns the rates of a dynamic tariff, nil for none or a static one
 func dynamicRates(t api.Tariff) (api.Rates, error) {
-	if t == nil || t.Type() == api.TariffTypePriceStatic {
+	if !isDynamic(t) {
 		return nil, nil
 	}
 

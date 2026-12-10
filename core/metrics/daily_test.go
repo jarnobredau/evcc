@@ -148,6 +148,7 @@ func TestDailyRollupZoneChange(t *testing.T) {
 	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
 	require.NoError(t, SetupSchema())
 	t.Cleanup(func() { require.NoError(t, settings.Delete(keys.MetricsDailyTZ)) })
+	t.Cleanup(func() { require.NoError(t, settings.Delete(keys.MetricsDailyVer)) })
 
 	pv := entity{Name: PV, Group: PV}
 	require.NoError(t, db.Instance.Create(&pv).Error)
@@ -171,6 +172,16 @@ func TestDailyRollupZoneChange(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, LoadDaily())
 	require.Empty(t, rolled(t))
+
+	// a rollup of another version is dropped once
+	require.NoError(t, rollupDays(to.Add(12*time.Hour)))
+	require.Len(t, rolled(t), 3)
+	settings.SetInt(keys.MetricsDailyVer, dailyVersion-1)
+	require.NoError(t, LoadDaily())
+	require.Empty(t, rolled(t))
+	require.NoError(t, rollupDays(to.Add(12*time.Hour)))
+	require.NoError(t, LoadDaily())
+	require.Len(t, rolled(t), 3)
 }
 
 func TestDailyRollupMidnightSkipped(t *testing.T) {
@@ -207,6 +218,8 @@ func TestDailyRollupMidnightSkipped(t *testing.T) {
 	}
 
 	// a restart keeps the rollup, the missing days start at the skipped midnight
+	settings.SetInt(keys.MetricsDailyVer, dailyVersion)
+	t.Cleanup(func() { require.NoError(t, settings.Delete(keys.MetricsDailyVer)) })
 	require.NoError(t, deleteDaily(db.Instance, skipped.Unix(), math.MaxInt64))
 	require.NoError(t, LoadDaily())
 	require.Len(t, rolled(t), dailyChunk)

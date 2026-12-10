@@ -180,6 +180,11 @@
 								></shopicon-regular-plus>
 								{{ $t("config.loadpoint.addTariff") }}
 							</button>
+							<template v-if="inheritedTariff" #footer>
+								<div class="form-text evcc-gray" data-testid="loadpoint-tariff-inherited">
+									{{ inheritedTariff }}
+								</div>
+							</template>
 						</FormRow>
 
 						<h6>{{ $t("config.loadpoint.solarTitle") }}</h6>
@@ -985,6 +990,26 @@ export default {
 		hasTariffChoice(): boolean {
 			return this.tariffOptions.length > 0 || !!this.values.tariff;
 		},
+		// tariff of the nearest circuit with one, applies while the loadpoint has none of its own
+		inheritedTariff(): string {
+			if (this.values.tariff) return "";
+			const seen = new Set<string>();
+			let name = this.values.circuit;
+			while (name && !seen.has(name)) {
+				seen.add(name);
+				const circuit = this.circuits.find((c) => c.name === name);
+				if (!circuit) return "";
+				const ref = circuit.config?.tariff;
+				if (ref) {
+					const tariff = this.tariffOptions.find((t) => t.key === ref)?.name || ref;
+					const title = circuit.deviceTitle || circuit.config?.title || circuit.name;
+					return this.$t("config.loadpoint.tariffInherited", { tariff, circuit: title });
+				}
+				const parent = circuit.config?.parent;
+				name = typeof parent === "string" ? parent : undefined;
+			}
+			return "";
+		},
 		defaultModeOptions(): { key: CHARGE_MODE; name: string }[] {
 			// empty option is provided by PropertyField placeholder
 			return [OFF, SMART, NOW].map((key) => ({
@@ -1159,9 +1184,7 @@ export default {
 		},
 		async onDismiss() {
 			const tariffsRemoved = this.createdTariffs.length > 0;
-			if (this.createdTariffs.includes(this.values.tariff || "")) {
-				this.values.tariff = JSON.parse(this.baseline).tariff || "";
-			}
+			this.revertCreatedTariff();
 			await this.removeCreatedTariffs();
 			// closeModal already cleared the route id, so check values.id, not isNew
 			if (!this.values.id && !this.autoCreate) {
@@ -1179,7 +1202,9 @@ export default {
 		},
 		async cleanupDevice(type: DeviceType, name: string, list: { name: string; id: number }[]) {
 			const id = list.find((d) => d.name === name)?.id;
-			if (id === undefined) return;
+			if (id !== undefined) await this.removeDevice(type, id);
+		},
+		async removeDevice(type: DeviceType, id: number) {
 			try {
 				await createDeviceUtils(type).remove(id);
 			} catch (e) {
@@ -1217,18 +1242,17 @@ export default {
 			const names = this.createdTariffs.filter((name) => name !== keep);
 			this.createdTariffs = [];
 			for (const name of names) {
-				try {
-					await createDeviceUtils("tariff").remove(parseInt(name.slice(3)));
-				} catch (e) {
-					console.error(e);
-				}
+				await this.removeDevice("tariff", parseInt(name.slice(3)));
+			}
+		},
+		revertCreatedTariff() {
+			if (this.createdTariffs.includes(this.values.tariff || "")) {
+				this.values.tariff = JSON.parse(this.baseline).tariff || "";
 			}
 		},
 		// leaving the page or closing the tab never dismisses the dialog, keepalive outlives the page
 		discardCreatedTariffs() {
-			if (this.createdTariffs.includes(this.values.tariff || "")) {
-				this.values.tariff = JSON.parse(this.baseline).tariff || "";
-			}
+			this.revertCreatedTariff();
 			for (const name of this.createdTariffs) {
 				const url = api.getUri({ url: `config/devices/tariff/${name.slice(3)}` });
 				fetch(url, { method: "DELETE", keepalive: true }).catch(console.error);

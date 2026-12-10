@@ -58,7 +58,7 @@ func (lp *Loadpoint) createSession() {
 
 	if lp.site != nil {
 		grid := lp.site.GetTariff(api.TariffUsageGrid)
-		if own := lookupTariff(lp.GetTariffRef()); own != nil {
+		if own := lookupTariff(loadpointTariffRef(lp)); own != nil {
 			grid = own
 		}
 		lp.session.ReferencePricePerKWh = tariff.AverageRate(grid, 24*time.Hour)

@@ -95,4 +95,68 @@ test.describe("loadpoint tariff", async () => {
 
     await expect(page.getByTestId("tariff-loadpoint")).toHaveCount(0);
   });
+
+  test("inherit from circuit", async ({ page }) => {
+    await start();
+    await page.goto("/#/config");
+
+    const lpModal = page.getByTestId("loadpoint-modal");
+    const circuitsModal = page.getByTestId("circuits-modal");
+    const circuitModal = page.getByTestId("circuit-modal");
+    const tariffCard = page.getByTestId("tariff-loadpoint");
+    const inherited = lpModal.getByTestId("loadpoint-tariff-inherited");
+
+    // the heat pump brings the tariff
+    await newLoadpoint(page, "Heat pump", LoadpointType.Heating);
+    await addDemoCharger(page, LoadpointType.Heating);
+    await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
+    await addTariff(page, "Heat pump tariff", "23");
+    await lpModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(lpModal);
+
+    // a circuit uses it for its loadpoints
+    await page.getByTestId("circuits").getByRole("button", { name: "edit" }).click();
+    await expectModalVisible(circuitsModal);
+    await circuitsModal.getByRole("button", { name: "Add root circuit" }).click();
+    await expectModalVisible(circuitModal);
+    await circuitModal.getByLabel("Title").fill("Heat pump branch");
+    await circuitModal
+      .getByLabel("Circuit", { exact: true })
+      .selectOption({ label: "Static circuit" });
+    await circuitModal.getByLabel("Maximum power").fill("24000");
+    await circuitModal
+      .getByLabel("Grid import tariff")
+      .selectOption({ label: "Heat pump tariff · 23.0 ct/kWh" });
+    await circuitModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(circuitModal);
+    await circuitsModal.getByRole("button", { name: "Close" }).last().click();
+    await expectModalHidden(circuitsModal);
+
+    // a loadpoint in the circuit without own tariff inherits it
+    await newLoadpoint(page, "Garage", LoadpointType.Charging);
+    await addDemoCharger(page, LoadpointType.Charging);
+    await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
+    await expect(inherited).toHaveCount(0);
+    await lpModal.getByLabel("Circuit", { exact: true }).selectOption({ label: "Heat pump branch" });
+    await expect(inherited).toHaveText(
+      "Without an own tariff, Heat pump tariff · 23.0 ct/kWh from circuit Heat pump branch applies."
+    );
+    await lpModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(lpModal);
+
+    // the circuit keeps the tariff when the heat pump goes
+    await expect(tariffCard).toContainText(["Used by", "Heat pump, Heat pump branch"].join(""));
+    await page
+      .getByTestId("loadpoint")
+      .filter({ hasText: "Heat pump" })
+      .getByRole("button", { name: "edit" })
+      .click();
+    await expectModalVisible(lpModal);
+    await lpModal.getByRole("button", { name: "Delete" }).click();
+    await expectModalHidden(lpModal);
+
+    await restart();
+    await page.goto("/#/config");
+    await expect(tariffCard).toContainText(["Used by", "Heat pump branch"].join(""));
+  });
 });

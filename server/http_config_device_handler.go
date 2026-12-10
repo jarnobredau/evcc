@@ -589,12 +589,12 @@ func cleanupSiteMeterRef(name string, get func() []string, set func([]string)) {
 	}
 }
 
-// cleanupCircuitMeterRef removes a meter reference from circuit configuration
-func cleanupCircuitMeterRef(name string) {
+// cleanupCircuitRef removes a device reference (meter, tariff) from circuit configuration
+func cleanupCircuitRef(key, name string) {
 	for _, dev := range config.Circuits().Devices() {
 		conf := dev.Config()
 
-		if ref, _ := conf.Property("meter").(string); ref != name {
+		if ref, _ := conf.Property(key).(string); ref != name {
 			continue
 		}
 
@@ -603,10 +603,10 @@ func cleanupCircuitMeterRef(name string) {
 			continue
 		}
 
-		delete(conf.Other, "meter")
+		delete(conf.Other, key)
 
 		if err := configurable.Update(conf.Other, dev.Instance()); err != nil {
-			log.ERROR.Printf("cleanup circuit meter reference %s: %v", conf.Name, err)
+			log.ERROR.Printf("cleanup circuit %s reference %s: %v", key, conf.Name, err)
 		}
 	}
 }
@@ -654,6 +654,12 @@ func tariffInUse(name, except string) bool {
 		}
 	}
 
+	for _, dev := range config.Circuits().Devices() {
+		if ref, _ := dev.Config().Property("tariff").(string); ref == name {
+			return true
+		}
+	}
+
 	// part of a combined tariff
 	for _, dev := range config.Tariffs().Devices() {
 		if slices.Contains(config.DeviceRefs(templates.Tariff, dev.Config())[templates.Tariff], name) {
@@ -695,7 +701,7 @@ func deleteMeter(site site.API, id int) error {
 		}
 	}
 
-	cleanupCircuitMeterRef(name)
+	cleanupCircuitRef("meter", name)
 
 	return err
 }
@@ -870,6 +876,7 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 			if err == nil {
 				cleanupTariffRef(config.NameForID(id))
 				cleanupLoadpointTariffRef(config.NameForID(id))
+				cleanupCircuitRef("tariff", config.NameForID(id))
 			}
 
 		case templates.Messenger:

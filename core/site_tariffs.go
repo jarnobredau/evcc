@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/evcc-io/evcc/api"
+	"github.com/evcc-io/evcc/core/circuit"
 	"github.com/evcc-io/evcc/core/keys"
 	"github.com/evcc-io/evcc/core/loadpoint"
 	"github.com/evcc-io/evcc/core/metrics"
@@ -94,17 +95,12 @@ func (site *Site) effectivePrice(grid api.Tariff, greenShare float64) *float64 {
 	if err != nil {
 		return nil
 	}
-	return site.mixedPrice(price, greenShare)
-}
-
-// mixedPrice blends the grid price with the feed-in price as opportunity cost of self-produced energy
-func (site *Site) mixedPrice(grid, greenShare float64) *float64 {
+	// self-produced energy costs the feed-in price it does not earn
 	feedin, err := tariff.Now(site.GetTariff(api.TariffUsageFeedIn))
 	if err != nil {
 		feedin = 0
 	}
-	effPrice := grid*(1-greenShare) + feedin*greenShare
-	return &effPrice
+	return new(price*(1-greenShare) + feedin*greenShare)
 }
 
 // loadpointGridTariff returns the loadpoint's own grid tariff, or the site grid tariff if none is set.
@@ -127,9 +123,27 @@ func lookupTariff(ref string) api.Tariff {
 	return nil
 }
 
-// ownGridTariff returns the loadpoint's own grid tariff, nil if none is set or available.
+// tariffCircuit is a circuit that can carry a grid tariff for its loadpoints
+type tariffCircuit interface {
+	GetTariffRef() string
+}
+
+// loadpointTariffRef returns the loadpoint's own tariff reference, else the one of its nearest circuit with a tariff
+func loadpointTariffRef(lp loadpoint.API) string {
+	if ref := lp.GetTariffRef(); ref != "" {
+		return ref
+	}
+	for c := lp.GetCircuit(); c != nil; c = c.GetParent() {
+		if tc, ok := c.(tariffCircuit); ok && tc.GetTariffRef() != "" {
+			return tc.GetTariffRef()
+		}
+	}
+	return ""
+}
+
+// ownGridTariff returns the grid tariff of the loadpoint or its circuit, nil if none is set or available.
 func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
-	ref := lp.GetTariffRef()
+	ref := loadpointTariffRef(lp)
 	if ref == "" {
 		return nil
 	}
@@ -156,12 +170,12 @@ func (site *Site) ownPlannerTariff(lp loadpoint.API) api.Tariff {
 	return own
 }
 
-// loadpointPlannerTariff returns the tariff the loadpoint plans and limits smart cost against, and whether it is its own
-func (site *Site) loadpointPlannerTariff(lp loadpoint.API) (api.Tariff, bool) {
+// loadpointPlannerTariff returns the tariff the loadpoint plans and limits smart cost against
+func (site *Site) loadpointPlannerTariff(lp loadpoint.API) api.Tariff {
 	if own := site.ownPlannerTariff(lp); own != nil {
-		return own, true
+		return own
 	}
-	return site.GetTariff(api.TariffUsagePlanner), false
+	return site.GetTariff(api.TariffUsagePlanner)
 }
 
 // loadpointRates returns the smart cost rates of the loadpoint, the site's planner rates unless it has its own tariff
@@ -186,14 +200,14 @@ type loadpointPlanner struct {
 var _ api.Tariff = (*loadpointPlanner)(nil)
 
 func (t *loadpointPlanner) Rates() (api.Rates, error) {
-	if tt, _ := t.site.loadpointPlannerTariff(t.lp); tt != nil {
+	if tt := t.site.loadpointPlannerTariff(t.lp); tt != nil {
 		return tt.Rates()
 	}
 	return nil, nil
 }
 
 func (t *loadpointPlanner) Type() api.TariffType {
-	if tt, _ := t.site.loadpointPlannerTariff(t.lp); tt != nil {
+	if tt := t.site.loadpointPlannerTariff(t.lp); tt != nil {
 		return tt.Type()
 	}
 	return 0
@@ -202,10 +216,13 @@ func (t *loadpointPlanner) Type() api.TariffType {
 // publishSmartCost publishes the loadpoint's smart cost availability, type and, for an own tariff,
 // its rates. Without own rates the UI uses the site's planner forecast.
 func (site *Site) publishSmartCost(lp *Loadpoint) {
-	t, own := site.loadpointPlannerTariff(lp)
+	own := site.ownPlannerTariff(lp)
+	t := own
+	if t == nil {
+		t = site.GetTariff(api.TariffUsagePlanner)
+	}
 
-	available := t != nil && t.Type() != api.TariffTypePriceStatic
-	lp.publish(keys.SmartCostAvailable, available)
+	lp.publish(keys.SmartCostAvailable, isDynamic(t))
 
 	var typ any
 	if t != nil {
@@ -214,8 +231,8 @@ func (site *Site) publishSmartCost(lp *Loadpoint) {
 	lp.publish(keys.SmartCostType, typ)
 
 	var rates forecastSeries
-	if own {
-		rates = forecastRates(tariff.Rates(t))
+	if own != nil {
+		rates = forecastRates(tariff.Rates(own))
 	}
 	if !slices.EqualFunc(rates, lp.smartCostRates, slices.Equal) || (rates == nil) != (lp.smartCostRates == nil) {
 		lp.smartCostRates = rates
@@ -241,9 +258,76 @@ func (site *Site) markTariffMissing(ref string, missing bool) bool {
 	return !was
 }
 
-// loadpointsGridPrice returns the current grid price of the charging loadpoints, weighted by their
+// siteGenerationCircuit returns the circuit holding PV and battery, nil if none is marked
+func siteGenerationCircuit() api.Circuit {
+	return lo.FirstOrEmpty(circuit.GenerationCircuits())
+}
+
+// containsCircuit returns whether c is parent or one of its descendants
+func containsCircuit(parent, c api.Circuit) bool {
+	for ; c != nil; c = c.GetParent() {
+		if c == parent {
+			return true
+		}
+	}
+	return false
+}
+
+// loadpointLevel returns the loadpoint's meter level: 0 inside the circuit with PV and battery, else the
+// number of parent steps from there to the nearest circuit containing the loadpoint. Loadpoints outside
+// the circuit tree sit at its root. Without a marked circuit, loadpoints with an own grid tariff are taken
+// to sit in front of the house meter.
+func (site *Site) loadpointLevel(gen api.Circuit, lp loadpoint.API) int {
+	if gen == nil {
+		if site.ownGridTariff(lp) != nil {
+			return 1
+		}
+		return 0
+	}
+
+	c := lp.GetCircuit()
+	var level int
+	for g := gen; !containsCircuit(g, c); level++ {
+		if g = g.GetParent(); g == nil {
+			break
+		}
+	}
+	return level
+}
+
+// loadpointGreenShares splits the green power left after nonChargePower between the loadpoints by meter
+// level. Home and the circuit with PV and battery come first, each level further out gets what is left.
+func (site *Site) loadpointGreenShares(nonChargePower float64) map[loadpoint.API]float64 {
+	gen := siteGenerationCircuit()
+	levels := make(map[loadpoint.API]int)
+
+	var power []float64
+	for _, lp := range site.activeLoadpoints() {
+		level := site.loadpointLevel(gen, lp)
+		levels[lp] = level
+		for len(power) <= level {
+			power = append(power, 0)
+		}
+		power[level] += max(0, lp.GetChargePower())
+	}
+
+	shares := make([]float64, len(power))
+	from := nonChargePower
+	for level, p := range power {
+		shares[level] = site.greenShare(from, from+p)
+		from += p
+	}
+
+	res := make(map[loadpoint.API]float64, len(levels))
+	for lp, level := range levels {
+		res[lp] = shares[level]
+	}
+	return res
+}
+
+// loadpointsPrice returns the current effective price of the charging loadpoints, weighted by their
 // charge power. Without charging it is the site grid price, an average of idle tariffs nobody pays.
-func (site *Site) loadpointsGridPrice() (float64, bool) {
+func (site *Site) loadpointsPrice(shares map[loadpoint.API]float64, idleShare float64) *float64 {
 	var sum, weights float64
 
 	for _, lp := range site.activeLoadpoints() {
@@ -251,18 +335,17 @@ func (site *Site) loadpointsGridPrice() (float64, bool) {
 		if power == 0 {
 			continue
 		}
-		if price, err := tariff.Now(site.loadpointGridTariff(lp)); err == nil {
-			sum += price * power
+		if price := site.effectivePrice(site.loadpointGridTariff(lp), shares[lp]); price != nil {
+			sum += *price * power
 			weights += power
 		}
 	}
 
 	if weights > 0 {
-		return sum / weights, true
+		return new(sum / weights)
 	}
 
-	price, err := tariff.Now(site.GetTariff(api.TariffUsageGrid))
-	return price, err == nil
+	return site.effectivePrice(site.GetTariff(api.TariffUsageGrid), idleShare)
 }
 
 // effectiveCo2 calculates the amount of emitted co2 based on self-produced and grid-imported energy.
@@ -274,7 +357,7 @@ func (site *Site) effectiveCo2(greenShare float64) *float64 {
 	return nil
 }
 
-func (site *Site) publishTariffs(greenShareHome float64, greenShareLoadpoints float64) {
+func (site *Site) publishTariffs(greenShareHome, greenShareLoadpoints float64, shares map[loadpoint.API]float64) {
 	site.publish(keys.GreenShareHome, greenShareHome)
 	site.publish(keys.GreenShareLoadpoints, greenShareLoadpoints)
 
@@ -299,8 +382,8 @@ func (site *Site) publishTariffs(greenShareHome float64, greenShareLoadpoints fl
 	if v := site.effectiveCo2(greenShareHome); v != nil {
 		site.publish(keys.TariffCo2Home, v)
 	}
-	if price, ok := site.loadpointsGridPrice(); ok {
-		site.publish(keys.TariffPriceLoadpoints, site.mixedPrice(price, greenShareLoadpoints))
+	if v := site.loadpointsPrice(shares, greenShareLoadpoints); v != nil {
+		site.publish(keys.TariffPriceLoadpoints, v)
 	}
 	if v := site.effectiveCo2(greenShareLoadpoints); v != nil {
 		site.publish(keys.TariffCo2Loadpoints, v)
@@ -360,12 +443,20 @@ func (site *Site) persistTariffs() {
 		site.log.ERROR.Printf("persist tariffs: %v", err)
 	}
 
+	gen := siteGenerationCircuit()
 	for _, lp := range site.activeLoadpoints() {
 		if lp.chargeEnergy == nil {
 			continue
 		}
+
+		var price *float64
 		if r, err := tariff.At(site.ownGridTariff(lp), slot); err == nil {
-			if err := lp.chargeEnergy.PersistGridTariff(slot, r.Value); err != nil {
+			price = &r.Value
+		}
+
+		// loadpoints in the house branch on the site price need no row
+		if level := site.loadpointLevel(gen, lp); price != nil || level > 0 {
+			if err := lp.chargeEnergy.PersistGridTariff(slot, price, level); err != nil {
 				site.log.ERROR.Printf("persist loadpoint tariff: %v", err)
 			}
 		}
@@ -516,6 +607,10 @@ func percentileOf(values []float64, p float64, minSamples int) (float64, bool) {
 }
 
 func (site *Site) isDynamicTariff(usage api.TariffUsage) bool {
-	tariff := site.GetTariff(usage)
-	return tariff != nil && tariff.Type() != api.TariffTypePriceStatic
+	return isDynamic(site.GetTariff(usage))
+}
+
+// isDynamic returns whether the tariff exists and its price varies
+func isDynamic(t api.Tariff) bool {
+	return t != nil && t.Type() != api.TariffTypePriceStatic
 }

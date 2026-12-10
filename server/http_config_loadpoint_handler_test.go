@@ -120,6 +120,7 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 		shared   bool // another loadpoint references the tariff
 		site     bool // the site uses the tariff as grid tariff
 		merged   bool // a combined tariff references the tariff
+		circuit  bool // a circuit uses the tariff for its loadpoints
 		disabled bool // the deleted loadpoint has no instance
 		deleted  bool
 	}{
@@ -128,6 +129,7 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 		{name: "shared with loadpoint", shared: true},
 		{name: "site grid tariff", site: true},
 		{name: "part of combined tariff", merged: true},
+		{name: "circuit tariff", circuit: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.NoError(t, db.NewInstance("sqlite", ":memory:"))
@@ -147,6 +149,12 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 				merged, err := config.AddConfig(templates.Tariff, map[string]any{"template": "merged", "primary": ref, "secondary": "db:999"}, config.WithProperties(config.Properties{Type: "template"}))
 				require.NoError(t, err)
 				require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&merged, nil)))
+			}
+
+			if tc.circuit {
+				circuit, err := config.AddConfig(templates.Circuit, map[string]any{"template": "static", "tariff": ref}, config.WithProperties(config.Properties{Type: "template"}))
+				require.NoError(t, err)
+				require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice[api.Circuit](&circuit, nil)))
 			}
 
 			addLoadpoint := func(title string, disabled bool) config.Config {
@@ -211,4 +219,26 @@ func TestCleanupLoadpointTariffRef(t *testing.T) {
 	assert.NotContains(t, dev.Config().Other, "tariff")
 	assert.Equal(t, "Garage", dev.Config().Other["title"])
 	assert.True(t, dev.(config.ConfigurableDevice[loadpoint.API]).Properties().Disable)
+}
+
+// deleting a tariff clears it from circuits
+func TestCleanupCircuitTariffRef(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	config.Reset()
+
+	const ref = "db:42"
+
+	conf, err := config.AddConfig(templates.Circuit, map[string]any{"template": "static", "maxpower": 24000, "tariff": ref}, config.WithProperties(config.Properties{Type: "template"}))
+	require.NoError(t, err)
+	require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice[api.Circuit](&conf, nil)))
+
+	assert.True(t, tariffInUse(ref, ""))
+
+	cleanupCircuitRef("tariff", ref)
+
+	dev, err := config.Circuits().ByName(config.NameForID(conf.ID))
+	require.NoError(t, err)
+	assert.NotContains(t, dev.Config().Other, "tariff")
+	assert.EqualValues(t, 24000, dev.Config().Other["maxpower"])
+	assert.False(t, tariffInUse(ref, ""))
 }

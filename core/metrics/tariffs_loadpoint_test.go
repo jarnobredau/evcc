@@ -30,7 +30,7 @@ func TestLoadpointGridPrice(t *testing.T) {
 	require.NoError(t, persist(entities[Loadpoint], slot(0), 2, 0, nil, false))
 	require.NoError(t, persist(entities[Grid], slot(0), 2, 0, nil, false))
 	require.NoError(t, PersistTariffs(slot(0), price(0.35), price(0.07), nil, nil))
-	require.NoError(t, (&Collector{entity: entities[Loadpoint]}).PersistGridTariff(slot(0), 0.23))
+	require.NoError(t, (&Collector{entity: entities[Loadpoint]}).PersistGridTariff(slot(0), price(0.23), 1))
 
 	// slot 1: no own price persisted, the site price applies
 	require.NoError(t, persist(entities[Home], slot(1), 1, 0, nil, false))
@@ -93,4 +93,118 @@ func TestLoadpointGridPrice(t *testing.T) {
 		}
 	}
 	assert.InDelta(t, 2*0.23+2*0.35, gridCost, 1e-9)
+}
+
+func TestLoadpointLevels(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	require.NoError(t, SetupSchema())
+
+	create := func(group, name string) entity {
+		e := entity{Name: name, Group: group, Title: name}
+		require.NoError(t, db.Instance.FirstOrCreate(&e, entity{Name: name}).Error)
+		return e
+	}
+	pv, grid, home := create(PV, PV), create(Grid, Grid), create(Home, Home)
+	wallbox, heatpump := create(Loadpoint, "wallbox"), create(Loadpoint, "heatpump")
+
+	slot := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+	price := func(v float64) *float64 { return &v }
+
+	// pv covers home and one loadpoint, the wallbox on the site tariff gets it before the heat pump on its own tariff
+	require.NoError(t, persist(pv, slot, 2, 0, nil, false))
+	require.NoError(t, persist(home, slot, 1, 0, nil, false))
+	require.NoError(t, persist(wallbox, slot, 1, 0, nil, false))
+	require.NoError(t, persist(heatpump, slot, 1, 0, nil, false))
+	require.NoError(t, persist(grid, slot, 1, 0, nil, false))
+	require.NoError(t, PersistTariffs(slot, price(0.35), price(0.07), nil, nil))
+	require.NoError(t, (&Collector{entity: heatpump}).PersistGridTariff(slot, price(0.23), 1))
+
+	res, err := QueryFlow(slot, slot.Add(15*time.Minute))
+	require.NoError(t, err)
+
+	byTitle := make(map[string]EntityFlows)
+	for _, e := range res.Entities {
+		byTitle[e.Title] = e
+	}
+
+	require.Len(t, byTitle["wallbox"].Flows, 1)
+	assert.Equal(t, PV, byTitle["wallbox"].Flows[0].From)
+	assert.InDelta(t, 0.07, byTitle["wallbox"].Flows[0].Cost, 1e-9)
+
+	require.Len(t, byTitle["heatpump"].Flows, 1)
+	assert.Equal(t, Grid, byTitle["heatpump"].Flows[0].From)
+	assert.InDelta(t, 0.23, byTitle["heatpump"].Flows[0].Cost, 1e-9)
+
+	// the heat pump's grid energy at its own price
+	require.NotNil(t, res.Cost)
+	assert.InDelta(t, 0.23, res.Cost.Import, 1e-9)
+}
+
+func TestLoadpointLevelsByCircuit(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	require.NoError(t, SetupSchema())
+
+	create := func(group, name string) entity {
+		e := entity{Name: name, Group: group, Title: name}
+		require.NoError(t, db.Instance.FirstOrCreate(&e, entity{Name: name}).Error)
+		return e
+	}
+	pv, grid, home := create(PV, PV), create(Grid, Grid), create(Home, Home)
+	inner, outer, legacy := create(Loadpoint, "inner"), create(Loadpoint, "outer"), create(Loadpoint, "legacy")
+
+	slot := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+	price := func(v float64) *float64 { return &v }
+
+	// pv covers home and two loadpoints: the inner one, then the outer one on the site price, the legacy
+	// row with an own price but no level counts as outer and is served last
+	require.NoError(t, persist(pv, slot, 3, 0, nil, false))
+	require.NoError(t, persist(home, slot, 1, 0, nil, false))
+	require.NoError(t, persist(inner, slot, 1, 0, nil, false))
+	require.NoError(t, persist(outer, slot, 1, 0, nil, false))
+	require.NoError(t, persist(legacy, slot, 1, 0, nil, false))
+	require.NoError(t, persist(grid, slot, 1, 0, nil, false))
+	require.NoError(t, PersistTariffs(slot, price(0.35), price(0.07), nil, nil))
+	require.NoError(t, (&Collector{entity: outer}).PersistGridTariff(slot, nil, 1))
+	require.NoError(t, db.Instance.Create(&loadpointTariff{Timestamp: slot.Unix(), Meter: legacy.Id, Grid: price(0.23)}).Error)
+
+	res, err := QueryFlow(slot, slot.Add(15*time.Minute))
+	require.NoError(t, err)
+
+	byTitle := make(map[string]EntityFlows)
+	for _, e := range res.Entities {
+		byTitle[e.Title] = e
+	}
+
+	require.Len(t, byTitle["inner"].Flows, 1)
+	assert.Equal(t, PV, byTitle["inner"].Flows[0].From)
+
+	// the outer loadpoint and the legacy one share the last pv kWh and the grid kWh
+	for _, name := range []string{"outer", "legacy"} {
+		require.Len(t, byTitle[name].Flows, 2, name)
+	}
+
+	// legacy pays its own price for its half of the grid kWh, outer the site price
+	require.NotNil(t, res.Cost)
+	assert.InDelta(t, 0.5*0.23+0.5*0.35, res.Cost.Import, 1e-9)
+}
+
+func TestSplitSink(t *testing.T) {
+	// own energy first, scaled to the covered part of the metered energy
+	res := splitSink([3]float64{1, 0, 0.5}, map[int]float64{0: 1, 1: 1})
+	assert.Equal(t, [3]float64{0.75, 0, 0}, res[0])
+	assert.Equal(t, [3]float64{0.25, 0, 0.5}, res[1])
+
+	// inner loadpoints beyond the own energy take grid
+	res = splitSink([3]float64{0.5, 0.5, 1}, map[int]float64{0: 1.5, 1: 0.5})
+	assert.Equal(t, [3]float64{0.5, 0.5, 0.5}, res[0])
+	assert.Equal(t, [3]float64{0, 0, 0.5}, res[1])
+
+	// three levels, the outermost gets grid only
+	res = splitSink([3]float64{1, 1, 1}, map[int]float64{0: 1, 1: 1, 2: 1})
+	assert.Equal(t, [3]float64{1, 0, 0}, res[0])
+	assert.Equal(t, [3]float64{0, 1, 0}, res[1])
+	assert.Equal(t, [3]float64{0, 0, 1}, res[2])
+
+	// nothing metered
+	assert.Empty(t, splitSink([3]float64{}, nil))
 }

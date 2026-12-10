@@ -57,21 +57,158 @@ func TestLoadpointGridTariff(t *testing.T) {
 	own.chargePower, plain.chargePower = 3000, 0
 	site.loadpoints = []*Loadpoint{own, nil, plain} // nil marks a disabled loadpoint
 
-	p, ok := site.loadpointsGridPrice()
-	require.True(t, ok)
-	assert.InDelta(t, 0.23, p, 1e-9)
+	var grid map[loadpoint.API]float64
+	lpPrice := func(shares map[loadpoint.API]float64, idle float64) float64 {
+		p := site.loadpointsPrice(shares, idle)
+		require.NotNil(t, p)
+		return *p
+	}
+	assert.InDelta(t, 0.23, lpPrice(grid, 0), 1e-9)
 
 	// both charging: weighted by charge power
 	plain.chargePower = 1000
-	p, ok = site.loadpointsGridPrice()
-	require.True(t, ok)
-	assert.InDelta(t, (3000*0.23+1000*0.35)/4000, p, 1e-9)
+	assert.InDelta(t, (3000*0.23+1000*0.35)/4000, lpPrice(grid, 0), 1e-9)
+
+	// each at its own green share, the plain one fully solar at the feed-in price
+	solarPlain := map[loadpoint.API]float64{plain: 1}
+	assert.InDelta(t, (3000*0.23+1000*0.07)/4000, lpPrice(solarPlain, 0), 1e-9)
 
 	// without charging the site grid price, not an average of idle tariffs
 	own.chargePower, plain.chargePower = 0, 0
-	p, ok = site.loadpointsGridPrice()
-	require.True(t, ok)
-	assert.InDelta(t, 0.35, p, 1e-9)
+	assert.InDelta(t, 0.35, lpPrice(grid, 0), 1e-9)
+	assert.InDelta(t, 0.5*0.35+0.5*0.07, lpPrice(grid, 0.5), 1e-9)
+}
+
+// circuitStub is a circuit with a parent, a grid tariff and optionally PV and battery
+type circuitStub struct {
+	api.Circuit
+	parent     api.Circuit
+	ref        string
+	generation bool
+}
+
+func (c *circuitStub) GetParent() api.Circuit { return c.parent }
+func (c *circuitStub) GetTariffRef() string   { return c.ref }
+func (c *circuitStub) HasGeneration() bool    { return c.generation }
+
+func TestCircuitGridTariff(t *testing.T) {
+	config.Reset()
+	t.Cleanup(config.Reset)
+
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice(config.Named{Name: "heatpump"}, fixedTariff(t, 0.23))))
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice(config.Named{Name: "own"}, fixedTariff(t, 0.30))))
+
+	site := &Site{
+		log:     util.NewLogger("foo"),
+		tariffs: &tariff.Tariffs{Grid: fixedTariff(t, 0.35), FeedIn: fixedTariff(t, 0.07)},
+	}
+
+	root := &circuitStub{ref: "heatpump"}
+	child := &circuitStub{parent: root}
+
+	price := func(lp *Loadpoint) float64 {
+		p := site.effectivePrice(site.loadpointGridTariff(lp), 0)
+		require.NotNil(t, p)
+		return *p
+	}
+
+	// inherited from the nearest circuit with a tariff
+	inherited := &Loadpoint{circuit: child}
+	assert.Equal(t, "heatpump", loadpointTariffRef(inherited))
+	assert.InDelta(t, 0.23, price(inherited), 1e-9)
+
+	// the loadpoint's own tariff wins
+	own := &Loadpoint{circuit: child, TariffRef: "own"}
+	assert.InDelta(t, 0.30, price(own), 1e-9)
+
+	// a circuit without tariff up to the root keeps the site tariff
+	plain := &Loadpoint{circuit: &circuitStub{}}
+	assert.Empty(t, loadpointTariffRef(plain))
+	assert.InDelta(t, 0.35, price(plain), 1e-9)
+}
+
+func TestLoadpointGreenShares(t *testing.T) {
+	config.Reset()
+	t.Cleanup(config.Reset)
+
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice(config.Named{Name: "heatpump"}, fixedTariff(t, 0.23))))
+
+	site := &Site{
+		log:     util.NewLogger("foo"),
+		tariffs: &tariff.Tariffs{Grid: fixedTariff(t, 0.35)},
+	}
+	site.pvPower = 3000
+
+	heatpump := &Loadpoint{TariffRef: "heatpump", chargePower: 2000}
+	wallbox := &Loadpoint{chargePower: 2000}
+	site.loadpoints = []*Loadpoint{heatpump, wallbox}
+
+	// 1 kW home, 2 kW pv left: the wallbox on the site tariff first, the heat pump gets nothing
+	shares := site.loadpointGreenShares(1000)
+	assert.InDelta(t, 1, shares[wallbox], 1e-9)
+	assert.InDelta(t, 0, shares[heatpump], 1e-9)
+
+	// 3 kW pv left: the heat pump gets the rest
+	site.pvPower = 4000
+	shares = site.loadpointGreenShares(1000)
+	assert.InDelta(t, 1, shares[wallbox], 1e-9)
+	assert.InDelta(t, 0.5, shares[heatpump], 1e-9)
+
+	// only own tariff loadpoints: as before, all share what home leaves
+	wallbox.chargePower = 0
+	shares = site.loadpointGreenShares(1000)
+	assert.InDelta(t, 1, shares[heatpump], 1e-9)
+}
+
+func TestLoadpointLevelByCircuit(t *testing.T) {
+	config.Reset()
+	t.Cleanup(config.Reset)
+
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice(config.Named{Name: "heatpump"}, fixedTariff(t, 0.23))))
+
+	// Z1 at the grid connection, the house branch behind Z2 holds PV and battery, a heat pump branch and
+	// a sub circuit inside the house for load management only
+	z1 := &circuitStub{}
+	house := &circuitStub{parent: z1, generation: true}
+	garage := &circuitStub{parent: house}
+	heat := &circuitStub{parent: z1, ref: "heatpump"}
+	for name, c := range map[string]api.Circuit{"z1": z1, "house": house, "garage": garage, "heat": heat} {
+		require.NoError(t, config.Circuits().Add(config.NewStaticDevice(config.Named{Name: name}, c)))
+	}
+
+	site := &Site{
+		log:     util.NewLogger("foo"),
+		tariffs: &tariff.Tariffs{Grid: fixedTariff(t, 0.35)},
+	}
+
+	gen := siteGenerationCircuit()
+	require.Equal(t, api.Circuit(house), gen)
+
+	heatpump := &Loadpoint{circuit: heat, chargePower: 2000}
+	wallbox := &Loadpoint{circuit: garage, chargePower: 2000}
+	sauna := &Loadpoint{circuit: z1, chargePower: 2000}
+	loose := &Loadpoint{chargePower: 2000}
+
+	assert.Equal(t, 0, site.loadpointLevel(gen, wallbox))
+	assert.Equal(t, 1, site.loadpointLevel(gen, heatpump))
+	assert.Equal(t, 1, site.loadpointLevel(gen, sauna), "site tariff in front of the house meter")
+	assert.Equal(t, 1, site.loadpointLevel(gen, loose), "outside the tree at its root")
+
+	// the marked circuit decides, not the tariff: an own tariff inside the house branch stays inner
+	wallbox.TariffRef = "heatpump"
+	assert.Equal(t, 0, site.loadpointLevel(gen, wallbox))
+
+	// 2 kW pv left after home: the wallbox first, the outer loadpoints share nothing
+	site.pvPower = 3000
+	site.loadpoints = []*Loadpoint{heatpump, wallbox, sauna}
+	shares := site.loadpointGreenShares(1000)
+	assert.InDelta(t, 1, shares[wallbox], 1e-9)
+	assert.InDelta(t, 0, shares[heatpump], 1e-9)
+	assert.InDelta(t, 0, shares[sauna], 1e-9)
+
+	// marked root: everything is inside
+	assert.Equal(t, 0, site.loadpointLevel(z1, heatpump))
+	assert.Equal(t, 0, site.loadpointLevel(z1, loose))
 }
 
 // rateTariff is a tariff with given rates and type
@@ -102,15 +239,13 @@ func TestLoadpointPlannerTariff(t *testing.T) {
 	plain := &Loadpoint{}
 
 	// own tariff replaces the site planner, static rates disable smart cost
-	tf, isOwn := site.loadpointPlannerTariff(own)
-	require.True(t, isOwn)
-	assert.Equal(t, api.TariffTypePriceStatic, tf.Type())
+	assert.NotNil(t, site.ownPlannerTariff(own))
+	assert.Equal(t, api.TariffTypePriceStatic, site.loadpointPlannerTariff(own).Type())
 	assert.Nil(t, site.loadpointRates(own, siteRates))
 
 	// without own tariff the site planner and its rates apply
-	tf, isOwn = site.loadpointPlannerTariff(plain)
-	assert.False(t, isOwn)
-	assert.Equal(t, api.TariffTypePriceForecast, tf.Type())
+	assert.Nil(t, site.ownPlannerTariff(plain))
+	assert.Equal(t, api.TariffTypePriceForecast, site.loadpointPlannerTariff(plain).Type())
 	assert.Equal(t, siteRates, site.loadpointRates(plain, siteRates))
 
 	// the planner proxy follows a reference changed at runtime
@@ -121,8 +256,7 @@ func TestLoadpointPlannerTariff(t *testing.T) {
 
 	// a site planning by CO2 keeps doing so
 	site.tariffs.Planner = rateTariff{typ: api.TariffTypeCo2, rates: siteRates}
-	_, isOwn = site.loadpointPlannerTariff(own)
-	assert.False(t, isOwn)
+	assert.Nil(t, site.ownPlannerTariff(own))
 	assert.Equal(t, siteRates, site.loadpointRates(own, siteRates))
 }
 
@@ -155,6 +289,7 @@ func TestSmartCostActiveOwnTariff(t *testing.T) {
 		lp.EXPECT().GetMode().Return(api.ModeSmart).AnyTimes()
 		lp.EXPECT().GetSmartCostLimit().Return(&limit).AnyTimes()
 		lp.EXPECT().GetTariffRef().Return(tc.ref).AnyTimes()
+		lp.EXPECT().GetCircuit().Return(nil).AnyTimes()
 
 		assert.Equal(t, tc.active, site.smartCostActive(lp, siteRate), tc.ref)
 	}

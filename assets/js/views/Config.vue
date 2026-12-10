@@ -643,6 +643,7 @@
 					:circuits="circuits"
 					:meters="meters"
 					:grid-meter="gridMeter"
+					:tariff-options="loadpointTariffOptions"
 					@changed="circuitChanged"
 				/>
 				<EebusModal
@@ -1916,10 +1917,12 @@ export default defineComponent({
 			return this.deviceValues[type][id] || {};
 		},
 		loadpointTariffTags(name: string): DeviceTags {
-			const usedBy = this.loadpoints
-				.filter((lp) => lp.tariff === name)
-				.map((lp) => lp.title)
-				.join(", ");
+			const usedBy = [
+				...this.loadpoints.filter((lp) => lp.tariff === name).map((lp) => lp.title),
+				...this.circuits
+					.filter((c) => c.config?.tariff === name)
+					.map((c) => c.deviceTitle || c.config?.title || c.name),
+			].join(", ");
 			return {
 				...this.deviceTags("tariff", name),
 				usedBy: { value: usedBy || "–", muted: !usedBy },

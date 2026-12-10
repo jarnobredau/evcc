@@ -90,8 +90,10 @@ func dailyFinal(now time.Time) time.Time {
 	return dayStart(now.Add(-dailyDelay))
 }
 
-// LoadDaily drops a rollup of another time zone. A change to what a day sums
-// up to needs the same: add a version to flowDay and drop on a mismatch.
+// dailyVersion changes with what a day sums up to, a rollup of another version is dropped
+const dailyVersion = 1
+
+// LoadDaily drops a rollup of another time zone or version.
 // It runs after the time zone is configured, not with the schema.
 func LoadDaily() error {
 	var last flowDay
@@ -103,9 +105,10 @@ func LoadDaily() error {
 	// zones can share the newest midnight, the name tells them apart where it is known
 	zone := util.Timezone()
 	stored, _ := settings.String(keys.MetricsDailyTZ)
+	version, _ := settings.Int(keys.MetricsDailyVer)
 
 	day := time.Unix(last.Day, 0)
-	if tx.RowsAffected > 0 && (!day.Equal(dayStart(day)) || zone != "" && stored != "" && stored != zone) {
+	if tx.RowsAffected > 0 && (!day.Equal(dayStart(day)) || zone != "" && stored != "" && stored != zone || version != dailyVersion) {
 		if err := resetDaily(nil); err != nil {
 			return err
 		}
@@ -114,6 +117,9 @@ func LoadDaily() error {
 	// after the reset, a failed one is repeated on the next start
 	if zone != "" && zone != stored {
 		settings.SetString(keys.MetricsDailyTZ, zone)
+	}
+	if version != dailyVersion {
+		settings.SetInt(keys.MetricsDailyVer, dailyVersion)
 	}
 	return nil
 }
