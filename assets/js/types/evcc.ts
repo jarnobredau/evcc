@@ -20,6 +20,7 @@ declare global {
       customEmail: string;
       customPhone: string;
       customTheme: THEME;
+      customExtTitle: string;
     };
   }
   interface Window {
@@ -1230,6 +1231,8 @@ export interface Notification {
 
 /** Measurement data of a single meter. */
 export interface Meter {
+  /** Config id of the meter. Unset for meters defined in evcc.yaml. */
+  id?: number;
   /** Unique device name of the meter. */
   name?: string;
   /** Current power in W. */
@@ -1287,6 +1290,12 @@ export interface Battery {
   devices?: BatteryMeter[];
   /** Projected charge levels based on the solar and price forecast. */
   forecast?: BatteryForecast;
+  /** Average price of the stored energy per kWh, in the configured currency. Derived from how the battery was charged. */
+  price?: number;
+  /** Average CO₂ emissions of the stored energy in g/kWh. Derived from how the battery was charged. */
+  co2?: number;
+  /** Share of solar energy in the stored energy, between 0 and 1. Derived from how the battery was charged. */
+  pvShare?: number;
 }
 
 /** Battery optimizer suggestion for a home battery. */

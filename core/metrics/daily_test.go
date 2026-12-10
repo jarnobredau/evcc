@@ -81,19 +81,19 @@ func TestDailyRollup(t *testing.T) {
 		return 0
 	}
 
-	// a slot written into a rolled up day drops only that day
+	// a slot written into a rolled up day drops that day and the days after it
 	now := to.AddDate(0, 0, 1)
 	require.NoError(t, persist(entities[PV], from.Add(3*time.Hour), 4, 0, nil, false))
-	require.Equal(t, []int64{second.Unix()}, rolled(t))
+	require.Empty(t, rolled(t))
 	assert.Equal(t, slots+4, pv())
 	require.NoError(t, rollupDays(now))
 	assert.Equal(t, slots+4, pv())
 	require.Equal(t, []int64{from.Unix(), second.Unix(), third.Unix()}, rolled(t))
 
-	// so do deleted slots, the day in between is read from the slots
+	// so do deleted slots, the days after are read from the slots
 	_, err := DeleteEnergy(second, second.Add(time.Hour), EnergyFilter{Group: PV})
 	require.NoError(t, err)
-	require.Equal(t, []int64{from.Unix(), third.Unix()}, rolled(t))
+	require.Equal(t, []int64{from.Unix()}, rolled(t))
 	assert.Equal(t, slots, pv())
 	_, holeFlow := query()
 
@@ -123,18 +123,18 @@ func TestWriteDays(t *testing.T) {
 	today := dayStart(now).Unix()
 	old := dayStart(now.AddDate(0, 0, -7))
 	for _, day := range []int64{old.Unix(), today} {
-		require.NoError(t, db.Instance.Create(&flowDay{Day: day, Data: "{}"}).Error)
+		require.NoError(t, db.Instance.Create(&flowDay{Day: day, Data: "{}", Version: flowVersion}).Error)
 	}
 
 	// the current slot leaves the rollup alone
 	require.NoError(t, persist(pv, now, 1, 0, nil, false))
 	require.Len(t, rolled(t), 2)
 
-	// a completed day loses its rollup, a failed change keeps it
+	// a completed day loses its rollup and so do the days after it, a failed change keeps it
 	require.Error(t, writeDays(old, nextDay(old), func(*gorm.DB) error { return assert.AnError }))
 	require.Len(t, rolled(t), 2)
 	require.NoError(t, persist(pv, old, 1, 0, nil, false))
-	require.Equal(t, []int64{today}, rolled(t))
+	require.Empty(t, rolled(t))
 }
 
 func TestDailyRollupZoneChange(t *testing.T) {
@@ -148,7 +148,6 @@ func TestDailyRollupZoneChange(t *testing.T) {
 	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
 	require.NoError(t, SetupSchema())
 	t.Cleanup(func() { require.NoError(t, settings.Delete(keys.MetricsDailyTZ)) })
-	t.Cleanup(func() { require.NoError(t, settings.Delete(keys.MetricsDailyVer)) })
 
 	pv := entity{Name: PV, Group: PV}
 	require.NoError(t, db.Instance.Create(&pv).Error)
@@ -172,16 +171,6 @@ func TestDailyRollupZoneChange(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, LoadDaily())
 	require.Empty(t, rolled(t))
-
-	// a rollup of another version is dropped once
-	require.NoError(t, rollupDays(to.Add(12*time.Hour)))
-	require.Len(t, rolled(t), 3)
-	settings.SetInt(keys.MetricsDailyVer, dailyVersion-1)
-	require.NoError(t, LoadDaily())
-	require.Empty(t, rolled(t))
-	require.NoError(t, rollupDays(to.Add(12*time.Hour)))
-	require.NoError(t, LoadDaily())
-	require.Len(t, rolled(t), 3)
 }
 
 func TestDailyRollupMidnightSkipped(t *testing.T) {
@@ -218,8 +207,6 @@ func TestDailyRollupMidnightSkipped(t *testing.T) {
 	}
 
 	// a restart keeps the rollup, the missing days start at the skipped midnight
-	settings.SetInt(keys.MetricsDailyVer, dailyVersion)
-	t.Cleanup(func() { require.NoError(t, settings.Delete(keys.MetricsDailyVer)) })
 	require.NoError(t, deleteDaily(db.Instance, skipped.Unix(), math.MaxInt64))
 	require.NoError(t, LoadDaily())
 	require.Len(t, rolled(t), dailyChunk)
@@ -287,4 +274,18 @@ func TestBuckets(t *testing.T) {
 		whole = append(whole, wholeDay(b))
 	}
 	assert.Equal(t, []bool{false, true, false}, whole)
+}
+
+func TestLoadDailyVersion(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	require.NoError(t, SetupSchema())
+
+	day := dayStart(time.Now().AddDate(0, 0, -7)).Unix()
+	require.NoError(t, db.Instance.Create(&flowDay{Day: day, Data: "{}", Version: flowVersion}).Error)
+	require.NoError(t, LoadDaily())
+	require.Len(t, rolled(t), 1)
+
+	require.NoError(t, db.Instance.Model(new(flowDay)).Where("day = ?", day).Update("version", flowVersion-1).Error)
+	require.NoError(t, LoadDaily())
+	require.Empty(t, rolled(t))
 }

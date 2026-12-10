@@ -83,7 +83,7 @@ func gridCostDeltas(from, to time.Time) (map[int64]float64, error) {
 		return nil, err
 	}
 
-	acc, slots, perSlot, prices, err := loadSlots(from, to)
+	acc, slots, perSlot, prices, err := loadSlots(from, to, batStock{})
 	if err != nil {
 		return nil, err
 	}

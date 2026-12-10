@@ -2,7 +2,6 @@ package eebus
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -10,13 +9,13 @@ import (
 	"github.com/enbility/eebus-go/usecases/cs/lpc"
 	"github.com/enbility/eebus-go/usecases/mocks"
 	"github.com/enbility/spine-go/model"
-	"github.com/evcc-io/evcc/api"
 	"github.com/evcc-io/evcc/core/site"
 	"github.com/evcc-io/evcc/db"
 	"github.com/evcc-io/evcc/hems/hems"
 	"github.com/evcc-io/evcc/server/eebus"
 	"github.com/evcc-io/evcc/util"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,15 +36,22 @@ type stubSite struct {
 func (s *stubSite) GetGridPower() float64 { return s.gridPower }
 
 // newTestEEBus builds a minimally-wired EEBus suitable for exercising run().
-// The CS interfaces are nil — the failsafe-exit path under test does not call
-// them — and smartgrid persistence is backed by an in-memory SQLite database.
+// The CS interfaces are mocks that only accept stating limits as deactivated
+// (publishLimitStates), and smartgrid persistence is backed by an in-memory
+// SQLite database.
 func newTestEEBus(t *testing.T) *EEBus {
 	t.Helper()
 
 	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
 
+	lpc := mocks.NewCsLPCInterface(t)
+	lpc.EXPECT().SetConsumptionLimit(mock.Anything).Return(nil).Maybe()
+	lpp := mocks.NewCsLPPInterface(t)
+	lpp.EXPECT().SetProductionLimit(mock.Anything).Return(nil).Maybe()
+
 	failsafeProduction := testFailsafeProduction
 	return &EEBus{
+		cs:                       &eebus.ControllableSystem{CsLPCInterface: lpc, CsLPPInterface: lpp},
 		ctx:                      t.Context(),
 		log:                      util.NewLogger("test"),
 		interval:                 time.Millisecond,
@@ -85,6 +91,7 @@ func TestEEBusNoLimitContract(t *testing.T) {
 	require.Nil(t, c.MaxConsumptionPower())
 	require.Nil(t, c.MaxProductionPower())
 
+	withEntityMocks(t, c)
 	c.Connect(true)
 
 	assertConsumptionLimit(t, c, 0)
@@ -534,33 +541,5 @@ func TestRunAborts(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("Run did not return on cancelled context")
-	}
-}
-
-// TestStartWithoutEnergyGuard verifies that only a timeout with a failsafe consumption limit
-// on a running context lets the HEMS start without the Energy Guard
-func TestStartWithoutEnergyGuard(t *testing.T) {
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	tests := []struct {
-		name     string
-		ctx      context.Context
-		failsafe float64
-		err      error
-		expected bool
-	}{
-		{"timeout", context.Background(), testFailsafeConsumption, api.ErrTimeout, true},
-		{"wrapped timeout", context.Background(), testFailsafeConsumption, fmt.Errorf("wait: %w", api.ErrTimeout), true},
-		{"cancelled", cancelled, testFailsafeConsumption, context.Canceled, false},
-		{"timeout on cancelled context", cancelled, testFailsafeConsumption, api.ErrTimeout, false},
-		{"timeout without failsafe limit", context.Background(), 0, api.ErrTimeout, false},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			c := &EEBus{failsafeConsumptionLimit: tc.failsafe}
-			assert.Equal(t, tc.expected, c.startWithoutEnergyGuard(tc.ctx, tc.err))
-		})
 	}
 }
