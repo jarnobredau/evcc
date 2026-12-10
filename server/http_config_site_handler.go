@@ -20,24 +20,26 @@ import (
 func siteHandler(site site.API) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		res := struct {
-			Title            string            `json:"title"`
-			Grid             string            `json:"grid"`
-			PV               []string          `json:"pv"`
-			Battery          []string          `json:"battery"`
-			Aux              []string          `json:"aux"`
-			Ext              []string          `json:"ext"`
-			Consumer         []string          `json:"consumer"`
-			Curtail          []string          `json:"curtail"`
+			Title    string   `json:"title"`
+			Grid     string   `json:"grid"`
+			PV       []string `json:"pv"`
+			Battery  []string `json:"battery"`
+			Aux      []string `json:"aux"`
+			Ext      []string `json:"ext"`
+			Consumer []string `json:"consumer"`
+			Curtail  []string `json:"curtail"`
+
 			ConsumerCircuits map[string]string `json:"consumerCircuits,omitempty"`
 		}{
-			Title:            site.GetTitle(),
-			Grid:             site.GetGridMeterRef(),
-			Curtail:          site.GetCurtailerRefs(),
-			PV:               site.GetPVMeterRefs(),
-			Battery:          site.GetBatteryMeterRefs(),
-			Aux:              site.GetAuxMeterRefs(),
-			Ext:              site.GetExtMeterRefs(),
-			Consumer:         site.GetConsumerMeterRefs(),
+			Title:    site.GetTitle(),
+			Grid:     site.GetGridMeterRef(),
+			Curtail:  site.GetCurtailerRefs(),
+			PV:       site.GetPVMeterRefs(),
+			Battery:  site.GetBatteryMeterRefs(),
+			Aux:      site.GetAuxMeterRefs(),
+			Ext:      site.GetExtMeterRefs(),
+			Consumer: site.GetConsumerMeterRefs(),
+
 			ConsumerCircuits: site.GetConsumerCircuits(),
 		}
 
@@ -59,15 +61,15 @@ func validateRefs(w http.ResponseWriter, refs []string) bool {
 func updateSiteHandler(site site.API) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
-			Title            *string
-			Grid             *string
-			PV               *[]string
-			Battery          *[]string
-			Aux              *[]string
-			Ext              *[]string
-			Consumer         *[]string
-			Curtail          *[]string
-			ConsumerCircuits *map[string]string
+			Title    *string
+			Grid     *string
+			PV       *[]string
+			Battery  *[]string
+			Aux      *[]string
+			Ext      *[]string
+			Consumer *[]string
+			Curtail  *[]string
+			Circuits *map[string]string `json:"consumerCircuits"`
 		}
 
 		if err := jsonDecoder(r.Body).Decode(&payload); err != nil {
@@ -134,8 +136,8 @@ func updateSiteHandler(site site.API) http.HandlerFunc {
 		}
 
 		// applies live, the circuits sum up their consumers each cycle
-		if payload.ConsumerCircuits != nil {
-			circuits := *payload.ConsumerCircuits
+		if payload.Circuits != nil {
+			circuits := *payload.Circuits
 			maps.DeleteFunc(circuits, func(_, circuit string) bool { return circuit == "" })
 			if !validateRefs(w, slices.Collect(maps.Keys(circuits))) {
 				return

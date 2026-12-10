@@ -1,7 +1,6 @@
 package server
 
 import (
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -26,11 +25,12 @@ func (s deleteCircuitTestSite) GetGridMeterRef() string {
 	return s.gridMeterRef
 }
 
-func (s deleteCircuitTestSite) GetPVMeterRefs() []string               { return nil }
-func (s deleteCircuitTestSite) GetBatteryMeterRefs() []string          { return nil }
-func (s deleteCircuitTestSite) GetAuxMeterRefs() []string              { return nil }
-func (s deleteCircuitTestSite) GetExtMeterRefs() []string              { return nil }
-func (s deleteCircuitTestSite) GetConsumerMeterRefs() []string         { return nil }
+func (s deleteCircuitTestSite) GetPVMeterRefs() []string       { return nil }
+func (s deleteCircuitTestSite) GetBatteryMeterRefs() []string  { return nil }
+func (s deleteCircuitTestSite) GetAuxMeterRefs() []string      { return nil }
+func (s deleteCircuitTestSite) GetExtMeterRefs() []string      { return nil }
+func (s deleteCircuitTestSite) GetConsumerMeterRefs() []string { return nil }
+
 func (s deleteCircuitTestSite) GetConsumerCircuits() map[string]string { return nil }
 
 func TestDeleteCircuitMeter(t *testing.T) {
@@ -135,9 +135,7 @@ type consumerCircuitsTestSite struct {
 	circuits map[string]string
 }
 
-func (s *consumerCircuitsTestSite) GetConsumerCircuits() map[string]string {
-	return maps.Clone(s.circuits)
-}
+func (s *consumerCircuitsTestSite) GetConsumerCircuits() map[string]string  { return s.circuits }
 func (s *consumerCircuitsTestSite) SetConsumerCircuits(c map[string]string) { s.circuits = c }
 
 func TestCleanupConsumerCircuits(t *testing.T) {

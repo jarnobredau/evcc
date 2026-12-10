@@ -124,53 +124,44 @@ func lookupTariff(ref string) api.Tariff {
 	return nil
 }
 
-// tariffCircuit is a circuit that can carry a grid tariff for its loadpoints
+// tariffCircuit is a circuit that can carry a grid tariff for its loadpoints or hold PV and battery
 type tariffCircuit interface {
+	GetTariffRef() string
+	HasGeneration() bool
+}
+
+// tariffLoad is a loadpoint or consumer meter that can pay its own grid tariff
+type tariffLoad interface {
+	GetCircuit() api.Circuit
 	GetTariffRef() string
 }
 
-// circuitTariffRef returns the tariff reference of the circuit or its nearest parent with a tariff.
+// loadpointTariffRef returns the load's own tariff reference, else the one of its nearest circuit with a tariff.
 // The circuit with PV and battery sits behind its own meter and inherits no tariff from outside.
-func circuitTariffRef(c api.Circuit) string {
-	for ; c != nil; c = c.GetParent() {
-		if tc, ok := c.(tariffCircuit); ok && tc.GetTariffRef() != "" {
+func loadpointTariffRef(lp tariffLoad) string {
+	if ref := lp.GetTariffRef(); ref != "" {
+		return ref
+	}
+	for c := lp.GetCircuit(); c != nil; c = c.GetParent() {
+		if tc, ok := c.(tariffCircuit); ok && (tc.GetTariffRef() != "" || tc.HasGeneration()) {
 			return tc.GetTariffRef()
-		}
-		if gc, ok := c.(interface{ HasGeneration() bool }); ok && gc.HasGeneration() {
-			return ""
 		}
 	}
 	return ""
 }
 
-// loadpointTariffRef returns the loadpoint's own tariff reference, else the one of its nearest circuit with a tariff
-func loadpointTariffRef(lp loadpoint.API) string {
-	if ref := lp.GetTariffRef(); ref != "" {
-		return ref
-	}
-	return circuitTariffRef(lp.GetCircuit())
-}
-
-// ownGridTariff returns the grid tariff of the loadpoint or its circuit, nil if none is set or available.
-func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
-	return site.gridTariffByRef(loadpointTariffRef(lp))
-}
-
-// consumerGridTariff returns the grid tariff of the consumer's circuit, nil if none is set or available.
-func (site *Site) consumerGridTariff(c consumerLoad) api.Tariff {
-	return site.gridTariffByRef(circuitTariffRef(c.circuit))
-}
-
-// gridTariffByRef returns the referenced grid tariff, nil if none is set or available
-func (site *Site) gridTariffByRef(ref string) api.Tariff {
+// ownGridTariff returns the grid tariff of the load or its circuit, nil if none is set or available.
+// Loads are loadpoints and consumer meters in a circuit.
+func (site *Site) ownGridTariff(lp tariffLoad) api.Tariff {
+	ref := loadpointTariffRef(lp)
 	if ref == "" {
 		return nil
 	}
 	if t := lookupTariff(ref); t != nil {
-		site.markTariffMissing(ref, false)
+		site.missingTariffs.Delete(ref)
 		return t
 	}
-	if site.markTariffMissing(ref, true) {
+	if _, loaded := site.missingTariffs.LoadOrStore(ref, true); !loaded {
 		site.log.WARN.Printf("tariff %s not available, using grid tariff", ref)
 	}
 	return nil
@@ -235,12 +226,7 @@ func (t *loadpointPlanner) Type() api.TariffType {
 // publishSmartCost publishes the loadpoint's smart cost availability, type and, for an own tariff,
 // its rates. Without own rates the UI uses the site's planner forecast.
 func (site *Site) publishSmartCost(lp *Loadpoint) {
-	own := site.ownPlannerTariff(lp)
-	t := own
-	if t == nil {
-		t = site.GetTariff(api.TariffUsagePlanner)
-	}
-
+	t := site.loadpointPlannerTariff(lp)
 	lp.publish(keys.SmartCostAvailable, isDynamic(t))
 
 	var typ any
@@ -250,31 +236,13 @@ func (site *Site) publishSmartCost(lp *Loadpoint) {
 	lp.publish(keys.SmartCostType, typ)
 
 	var rates forecastSeries
-	if own != nil {
+	if own := site.ownPlannerTariff(lp); own != nil {
 		rates = forecastRates(tariff.Rates(own))
 	}
-	if !slices.EqualFunc(rates, lp.smartCostRates, slices.Equal) || (rates == nil) != (lp.smartCostRates == nil) {
+	if !slices.EqualFunc(rates, lp.smartCostRates, slices.Equal) {
 		lp.smartCostRates = rates
 		lp.publish(keys.SmartCostRates, rates)
 	}
-}
-
-// markTariffMissing records the availability of a loadpoint tariff and reports when it went missing,
-// so the warning is logged once instead of every cycle.
-func (site *Site) markTariffMissing(ref string, missing bool) bool {
-	site.missingMu.Lock()
-	defer site.missingMu.Unlock()
-
-	was := site.missing[ref]
-	if !missing {
-		delete(site.missing, ref)
-		return false
-	}
-	if site.missing == nil {
-		site.missing = make(map[string]bool)
-	}
-	site.missing[ref] = true
-	return !was
 }
 
 // siteGenerationCircuit returns the circuit holding PV and battery, nil if none is marked
@@ -288,10 +256,7 @@ func siteGenerationCircuit() api.Circuit {
 // sit in front of the house meter.
 func meterLevel(gen, c api.Circuit, ownTariff bool) int {
 	if gen == nil {
-		if ownTariff {
-			return 1
-		}
-		return 0
+		return lo.Ternary(ownTariff, 1, 0)
 	}
 
 	var outward []api.Circuit
@@ -306,14 +271,9 @@ func meterLevel(gen, c api.Circuit, ownTariff bool) int {
 	return len(outward) - 1
 }
 
-// loadpointLevel returns the loadpoint's meter level, see meterLevel
-func (site *Site) loadpointLevel(gen api.Circuit, lp loadpoint.API) int {
+// loadpointLevel returns the meter level of a loadpoint or consumer meter, see meterLevel
+func (site *Site) loadpointLevel(gen api.Circuit, lp tariffLoad) int {
 	return meterLevel(gen, lp.GetCircuit(), gen == nil && site.ownGridTariff(lp) != nil)
-}
-
-// consumerLevel returns the meter level of a consumer meter in a circuit, see meterLevel
-func (site *Site) consumerLevel(gen api.Circuit, c consumerLoad) int {
-	return meterLevel(gen, c.circuit, gen == nil && site.consumerGridTariff(c) != nil)
 }
 
 // loadpointGreenShares splits the green power left after nonChargePower between the loadpoints by meter
@@ -331,7 +291,7 @@ func (site *Site) loadpointGreenShares(nonChargePower float64) map[loadpoint.API
 	}
 
 	for _, c := range site.consumerLoads {
-		if level := site.consumerLevel(gen, c); level > 0 {
+		if level := site.loadpointLevel(gen, c); level > 0 {
 			power[level] += c.power
 			nonChargePower -= c.power
 		}
@@ -470,41 +430,29 @@ func (site *Site) persistTariffs() {
 	}
 
 	gen := siteGenerationCircuit()
-	for _, lp := range site.activeLoadpoints() {
-		if lp.chargeEnergy == nil {
-			continue
-		}
-
-		own := site.ownGridTariff(lp)
+	persist := func(col *metrics.Collector, load tariffLoad) {
+		own := site.ownGridTariff(load)
 		var price *float64
 		if r, err := tariff.At(own, slot); err == nil {
 			price = &r.Value
 		}
 
-		// loadpoints in the house branch on the site price need no row
-		if level := meterLevel(gen, lp.GetCircuit(), own != nil); price != nil || level > 0 {
-			if err := lp.chargeEnergy.PersistGridTariff(slot, price, level); err != nil {
-				site.log.ERROR.Printf("persist loadpoint tariff: %v", err)
+		// loads in the house branch on the site price need no row
+		if level := meterLevel(gen, load.GetCircuit(), own != nil); price != nil || level > 0 {
+			if err := col.PersistGridTariff(slot, price, level); err != nil {
+				site.log.ERROR.Printf("persist load tariff: %v", err)
 			}
 		}
 	}
 
+	for _, lp := range site.activeLoadpoints() {
+		if lp.chargeEnergy != nil {
+			persist(lp.chargeEnergy, lp)
+		}
+	}
 	for _, c := range site.consumerLoads {
-		col := site.collectors[c.ref]
-		if col == nil {
-			continue
-		}
-
-		own := site.consumerGridTariff(c)
-		var price *float64
-		if r, err := tariff.At(own, slot); err == nil {
-			price = &r.Value
-		}
-
-		if level := meterLevel(gen, c.circuit, own != nil); price != nil || level > 0 {
-			if err := col.PersistGridTariff(slot, price, level); err != nil {
-				site.log.ERROR.Printf("persist consumer tariff: %v", err)
-			}
+		if col := site.collectors[c.ref]; col != nil {
+			persist(col, c)
 		}
 	}
 }

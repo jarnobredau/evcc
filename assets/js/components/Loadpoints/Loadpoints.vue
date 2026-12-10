@@ -18,8 +18,6 @@
 					v-bind="loadpoint"
 					data-testid="loadpoint"
 					:vehicles="vehicles"
-					:smartCostType="smartCostTypeOf(loadpoint)"
-					:smartCostAvailable="smartCostAvailableOf(loadpoint)"
 					:smartFeedInPriorityAvailable="smartFeedInPriorityAvailable"
 					:tariffGrid="tariffGrid"
 					:tariffCo2="tariffCo2"
@@ -65,7 +63,6 @@
 				ref="chargingPlanModal"
 				:loadpoints="loadpoints"
 				:vehicles="vehicles"
-				:smartCostType="smartCostType"
 				:currency="currency"
 				:forecast="forecast"
 			/>
@@ -76,8 +73,6 @@
 				:currency="currency"
 				:tariffGrid="tariffGrid"
 				:smartFeedInPriorityAvailable="smartFeedInPriorityAvailable"
-				:smartCostAvailable="smartCostAvailable"
-				:smartCostType="smartCostType"
 				:battery-configured="batteryConfigured"
 				:forecast="forecast"
 				:voltage="voltage"
@@ -97,7 +92,6 @@ import Dropdown from "bootstrap/js/dist/dropdown";
 import { defineComponent, type PropType } from "vue";
 import type {
 	UiLoadpoint,
-	SMART_COST_TYPE,
 	Timeout,
 	Vehicle,
 	BATTERY_MODE,
@@ -115,8 +109,6 @@ export default defineComponent({
 	props: {
 		loadpoints: { type: Array as PropType<UiLoadpoint[]>, default: () => [] },
 		vehicles: { type: Array as PropType<Vehicle[]> },
-		smartCostType: String as PropType<SMART_COST_TYPE>,
-		smartCostAvailable: Boolean,
 		smartFeedInPriorityAvailable: Boolean,
 		tariffGrid: Number,
 		tariffCo2: Number,
@@ -190,13 +182,6 @@ export default defineComponent({
 		this.resizeObserver?.disconnect();
 	},
 	methods: {
-		// a charging point or heater with its own grid import tariff carries its own smart cost values
-		smartCostTypeOf(loadpoint: UiLoadpoint) {
-			return loadpoint.smartCostType ?? this.smartCostType;
-		},
-		smartCostAvailableOf(loadpoint: UiLoadpoint) {
-			return loadpoint.smartCostAvailable ?? this.smartCostAvailable;
-		},
 		forecastOf(loadpoint: UiLoadpoint) {
 			return loadpointForecast(this.forecast, loadpoint.smartCostRates);
 		},

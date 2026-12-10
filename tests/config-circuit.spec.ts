@@ -251,6 +251,8 @@ test.describe("circuit", async () => {
       .getByLabel("Circuit", { exact: true })
       .selectOption({ label: "Static circuit" });
     await circuitModal.getByLabel("Maximum current").fill("10");
+    await circuitModal.getByRole("button", { name: "Show advanced settings" }).click();
+    await circuitModal.getByRole("radio", { name: "PV and battery in this circuit: yes" }).click();
     await circuitModal.getByRole("button", { name: "Save" }).click();
     await expectModalHidden(circuitModal);
     await expectModalVisible(circuitsModal);
@@ -298,6 +300,12 @@ test.describe("circuit", async () => {
     // editing the root keeps the published hierarchy intact before restart
     await page.getByTestId("circuits").getByRole("button", { name: "edit" }).click();
     await expectModalVisible(circuitsModal);
+    await expect(circuitsModal.getByRole("button", { name: "Circuit Child" })).toContainText(
+      "PV & battery"
+    );
+    await expect(circuitsModal.getByRole("button", { name: "Circuit Main" })).not.toContainText(
+      "PV & battery"
+    );
     await circuitsModal.getByRole("button", { name: "edit" }).first().click();
     await expectModalVisible(circuitModal);
     await circuitModal.getByLabel("Title").fill("Main renamed");
@@ -646,55 +654,6 @@ test.describe("circuit grid meter", async () => {
     await closeCircuitModals(circuitModal, circuitsModal, "Close");
   });
 
-  test("pv and battery circuit", async ({ page }) => {
-    await start(CONFIG_FAST);
-    await page.goto("/#/config");
-
-    const circuitsModal = page.getByTestId("circuits-modal");
-    const circuitModal = page.getByTestId("circuit-modal");
-
-    const addCircuit = async (button: string, title: string, generation = false) => {
-      await circuitsModal.getByRole("button", { name: button }).click();
-      await expectModalVisible(circuitModal);
-      await circuitModal.getByLabel("Title").fill(title);
-      await circuitModal
-        .getByLabel("Circuit", { exact: true })
-        .selectOption({ label: "Static circuit" });
-      await circuitModal.getByLabel("Maximum power").fill("10000");
-      if (generation) {
-        await circuitModal.getByRole("button", { name: "Show advanced settings" }).click();
-        await circuitModal
-          .getByRole("radio", { name: "PV and battery in this circuit: yes" })
-          .click();
-      }
-      await circuitModal.getByRole("button", { name: "Save" }).click();
-      await expectModalHidden(circuitModal);
-      await expectModalVisible(circuitsModal);
-    };
-
-    // grid connection with the house behind its own meter, holding PV and battery
-    await page.getByTestId("circuits").getByRole("button", { name: "edit" }).click();
-    await expectModalVisible(circuitsModal);
-    await addCircuit("Add root circuit", "Grid connection");
-    await addCircuit("Add sub-circuit", "House", true);
-    await expect(circuitsModal).toContainText("PV & battery");
-
-    await circuitsModal.getByRole("button", { name: "Close" }).last().click();
-    await expectModalHidden(circuitsModal);
-
-    // kept after restart
-    await restart(CONFIG_FAST);
-    await page.goto("/#/config");
-    await page.getByTestId("circuits").getByRole("button", { name: "edit" }).click();
-    await expectModalVisible(circuitsModal);
-    await expect(circuitsModal.getByRole("button", { name: "Circuit House" })).toContainText(
-      "PV & battery"
-    );
-    await expect(
-      circuitsModal.getByRole("button", { name: "Circuit Grid connection" })
-    ).not.toContainText("PV & battery");
-  });
-
   test("consumer meter", async ({ page }) => {
     await start(CONFIG_FAST);
     await page.goto("/#/config");
@@ -712,10 +671,7 @@ test.describe("circuit grid meter", async () => {
       .getByLabel("Circuit", { exact: true })
       .selectOption({ label: "Static circuit" });
     await circuitModal.getByLabel("Maximum power").fill("10000");
-    await circuitModal.getByRole("button", { name: "Save" }).click();
-    await expectModalHidden(circuitModal);
-    await circuitsModal.getByRole("button", { name: "Close" }).last().click();
-    await expectModalHidden(circuitsModal);
+    await closeCircuitModals(circuitModal, circuitsModal, "Save");
 
     await page.getByRole("button", { name: "Add consumer" }).click();
     await expectModalVisible(meterModal);

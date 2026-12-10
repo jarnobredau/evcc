@@ -526,6 +526,10 @@ export interface ConfigHems extends Entity {
   deviceProduct?: string;
 }
 
+export interface ConfigTariff extends Entity<{ template?: string; price?: number }> {
+  deviceTitle?: string;
+}
+
 // Configuration-specific types for device setup/configuration contexts
 export interface ConfigCharger extends Omit<Entity, "type"> {
   deviceProduct: string;

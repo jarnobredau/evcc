@@ -753,6 +753,7 @@ import type {
 	ConfigHems,
 	ConfigLoadpoint,
 	ConfigMeter,
+	ConfigTariff,
 	Timeout,
 	VehicleOption,
 	MeterType,
@@ -966,16 +967,7 @@ export default defineComponent({
 			const meterDisabled = (meters: ConfigMeter[]) => meters.some((m) => m.deviceDisable);
 			const auxAndConsumer = [...this.consumerMeters, ...this.auxMeters];
 			const pvAndBattery = [...this.pvMeters, ...this.batteryMeters];
-			const configuredTariffCount =
-				[
-					this.gridTariff,
-					this.feedInTariff,
-					this.co2Tariff,
-					this.temperatureTariff,
-					this.plannerTariff,
-				].filter(Boolean).length +
-				this.solarTariffs.length +
-				this.loadpointTariffs.length;
+			const configuredTariffCount = this.siteTariffs.length + this.loadpointTariffs.length;
 			// key = config.<key>.title i18n stem and fatal error class (see errorClass exceptions)
 			const integrationTags: Record<string, DeviceTags> = {
 				mqtt: this.mqttTags,
@@ -1209,19 +1201,22 @@ export default defineComponent({
 			const name = this.tariffRefs?.temperature;
 			return name ? this.tariffs.find((t) => t.name === name) : null;
 		},
+		siteTariffs(): ConfigTariff[] {
+			return [
+				this.gridTariff,
+				this.feedInTariff,
+				this.co2Tariff,
+				this.temperatureTariff,
+				this.plannerTariff,
+				...this.solarTariffs,
+			].filter(Boolean);
+		},
 		// tariffs without a site role that are not nested in another tariff
-		loadpointTariffs(): any[] {
-			const refs = this.tariffRefs;
-			const used = [
-				refs.grid,
-				refs.feedIn,
-				refs.co2,
-				refs.planner,
-				refs.temperature,
-				...refs.solar,
-			];
+		loadpointTariffs(): ConfigTariff[] {
 			const nested = this.tariffs.flatMap((t) => Object.values(t.config || {}));
-			return this.tariffs.filter((t) => !used.includes(t.name) && !nested.includes(t.name));
+			return this.tariffs.filter(
+				(t) => !this.siteTariffs.includes(t) && !nested.includes(t.name)
+			);
 		},
 		loadpointTariffOptions(): { key: string; name: string }[] {
 			return this.loadpointTariffs.map((t) => {
@@ -1733,7 +1728,7 @@ export default defineComponent({
 					case "consumer":
 						if (!this.site.consumer) this.site.consumer = [];
 						this.site.consumer.push(name);
-						this.saveSite("consumer");
+						await this.saveSite("consumer");
 						break;
 				}
 			}
@@ -1764,10 +1759,8 @@ export default defineComponent({
 			this.updateValues();
 		},
 		async saveConsumerCircuit(meter: string, circuit: string) {
-			const consumerCircuits = { ...this.site.consumerCircuits };
-			if ((consumerCircuits[meter] ?? "") === circuit) return;
-			if (circuit) consumerCircuits[meter] = circuit;
-			else delete consumerCircuits[meter];
+			if ((this.site.consumerCircuits?.[meter] ?? "") === circuit) return;
+			const consumerCircuits = { ...this.site.consumerCircuits, [meter]: circuit };
 			await api.put("/config/site", { consumerCircuits });
 			this.site.consumerCircuits = consumerCircuits;
 		},

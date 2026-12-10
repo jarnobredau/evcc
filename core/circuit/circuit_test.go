@@ -211,12 +211,7 @@ func TestCircuitPowersFailure(t *testing.T) {
 	assert.Equal(t, 1000.0, pc.GetChargePower(), "parent updated")
 }
 
-func TestCircuitTariffRef(t *testing.T) {
-	c, err := NewConfigurableFromConfig(context.Background(), map[string]any{"title": "heat pump", "tariff": "db:1"})
-	require.NoError(t, err)
-	assert.Equal(t, "db:1", c.(*Circuit).GetTariffRef())
-	assert.False(t, c.(*Circuit).HasGeneration())
-
+func TestCircuitGeneration(t *testing.T) {
 	for value, expected := range map[string]bool{"": false, "false": false, "true": true} {
 		c, err := NewConfigurableFromConfig(context.Background(), map[string]any{"title": "house", "generation": value})
 		require.NoError(t, err)

@@ -645,11 +645,7 @@ func tariffInUse(name, except string) bool {
 		if dev.Config().Name == except {
 			continue
 		}
-		// disabled loadpoints have no instance, their config still holds the reference
 		if dev.Config().Other["tariff"] == name {
-			return true
-		}
-		if lp := dev.Instance(); lp != nil && lp.GetTariffRef() == name {
 			return true
 		}
 	}

@@ -12,12 +12,12 @@
 			<SmartCostLimit
 				:current-limit="loadpoint?.smartCostLimit ?? null"
 				:last-limit="loadpoint?.lastSmartCostLimit"
-				:smart-cost-type="loadpointSmartCostType"
+				:smart-cost-type="loadpoint?.smartCostType"
 				:currency="currency"
 				is-loadpoint
 				:loadpoint-id="id"
 				:multiple-loadpoints="multipleLoadpoints"
-				:possible="loadpointSmartCostAvailable"
+				:possible="loadpoint?.smartCostAvailable"
 				:disabled-hint="optimizerHint"
 				:tariff="plannerRates"
 				class="mt-2 mb-4"
@@ -223,7 +223,6 @@ import {
 	PHASES,
 	CURRENCY,
 	GRID_CONNECTION,
-	SMART_COST_TYPE,
 	type UiForecast,
 	type UiLoadpoint,
 } from "@/types/evcc";
@@ -261,8 +260,6 @@ export default defineComponent({
 			default: () => [],
 		},
 		batteryConfigured: Boolean,
-		smartCostType: String as PropType<SMART_COST_TYPE>,
-		smartCostAvailable: Boolean,
 		smartFeedInPriorityAvailable: Boolean,
 		tariffGrid: Number,
 		currency: String as PropType<CURRENCY>,
@@ -285,13 +282,6 @@ export default defineComponent({
 	computed: {
 		loadpoint() {
 			return this.loadpoints.find((loadpoint) => loadpoint.id === this.id);
-		},
-		// a charging point or heater with its own grid import tariff carries its own smart cost values
-		loadpointSmartCostType() {
-			return this.loadpoint?.smartCostType ?? this.smartCostType;
-		},
-		loadpointSmartCostAvailable() {
-			return this.loadpoint?.smartCostAvailable ?? this.smartCostAvailable;
 		},
 		plannerRates() {
 			return loadpointForecast(this.forecast, this.loadpoint?.smartCostRates)?.planner;

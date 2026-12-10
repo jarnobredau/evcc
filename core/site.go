@@ -108,14 +108,14 @@ type Site struct {
 
 	loadpoints  []*Loadpoint             // Loadpoints
 	tariffs     *tariff.Tariffs          // Tariffs
-	missingMu   sync.Mutex               // guards missing
-	missing     map[string]bool          // loadpoint tariff refs reported as unavailable
 	coordinator *coordinator.Coordinator // Vehicles
 	prioritizer *prioritizer.Prioritizer // Power budgets
 	stats       *Stats                   // Stats
 
 	collectors map[string]*metrics.Collector // keyed by meter ref
 	tariffSlot time.Time                     // last persisted tariff slot
+
+	missingTariffs sync.Map // loadpoint tariff refs reported as unavailable
 
 	// cached measurement state, guarded by RWMutex
 	siteState
@@ -149,13 +149,14 @@ func (site *Site) state() siteState {
 
 // MetersConfig contains the site's meter configuration
 type MetersConfig struct {
-	GridMeterRef      string            `mapstructure:"grid"`             // Grid usage meter
-	PVMetersRef       []string          `mapstructure:"pv"`               // PV meter
-	BatteryMetersRef  []string          `mapstructure:"battery"`          // Battery charging meter
-	ExtMetersRef      []string          `mapstructure:"ext"`              // Meters used only for monitoring
-	AuxMetersRef      []string          `mapstructure:"aux"`              // Auxiliary meters
-	ConsumerMetersRef []string          `mapstructure:"consumer"`         // Consumer meters
-	ConsumerCircuits  map[string]string `mapstructure:"consumerCircuits"` // circuit of a consumer meter
+	GridMeterRef      string   `mapstructure:"grid"`     // Grid usage meter
+	PVMetersRef       []string `mapstructure:"pv"`       // PV meter
+	BatteryMetersRef  []string `mapstructure:"battery"`  // Battery charging meter
+	ExtMetersRef      []string `mapstructure:"ext"`      // Meters used only for monitoring
+	AuxMetersRef      []string `mapstructure:"aux"`      // Auxiliary meters
+	ConsumerMetersRef []string `mapstructure:"consumer"` // Consumer meters
+
+	ConsumerCircuits map[string]string `mapstructure:"consumerCircuits"` // circuit of a consumer meter
 }
 
 // NewSiteFromConfig creates a new site
@@ -1627,6 +1628,7 @@ func (site *Site) Prepare(valueChan chan<- util.Param, pushChan chan<- messenger
 		}(id)
 
 		lp.Prepare(site, lpUIChan, lpPushChan, site.lpUpdateChan)
+		site.publishSmartCost(lp)
 	}
 }
 

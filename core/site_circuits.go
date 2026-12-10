@@ -43,6 +43,9 @@ func (c consumerLoad) GetCircuit() api.Circuit     { return c.circuit }
 func (c consumerLoad) GetChargePower() float64     { return c.power }
 func (c consumerLoad) GetMaxPhaseCurrent() float64 { return c.current }
 
+// GetTariffRef returns no own tariff, a consumer meter pays the tariff of its circuit
+func (c consumerLoad) GetTariffRef() string { return "" }
+
 // consumerCircuitLoads returns the measured consumer meters assigned to a circuit
 func (site *Site) consumerCircuitLoads(mm []types.Measurement) []consumerLoad {
 	circuits := site.GetConsumerCircuits()
@@ -69,7 +72,7 @@ func (site *Site) updateCircuits() {
 		return
 	}
 
-	if err := site.circuit.Update(site.loadpointsAsCircuitDevices()); err != nil {
+	if err := site.circuit.Update(site.circuitLoads()); err != nil {
 		site.log.ERROR.Println(err)
 	}
 

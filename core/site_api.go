@@ -283,8 +283,8 @@ func (site *Site) activeLoadpoints() []*Loadpoint {
 	return lo.Filter(site.loadpoints, func(lp *Loadpoint, _ int) bool { return lp != nil })
 }
 
-// loadpointsAsCircuitDevices returns the loadpoints as circuit devices
-func (site *Site) loadpointsAsCircuitDevices() []api.CircuitLoad {
+// circuitLoads returns the loadpoints and consumer meters as circuit devices
+func (site *Site) circuitLoads() []api.CircuitLoad {
 	res := lo.Map(site.activeLoadpoints(), func(lp *Loadpoint, _ int) api.CircuitLoad { return lp })
 	for _, c := range site.consumerLoads {
 		res = append(res, c)

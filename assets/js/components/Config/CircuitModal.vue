@@ -106,7 +106,7 @@
 					optional
 				>
 					<PropertyField
-						v-if="tariffOptions.length > 0"
+						v-if="hasTariffChoice(values)"
 						id="circuitParamTariff"
 						v-model="values.tariff"
 						type="Choice"
@@ -118,7 +118,7 @@
 						v-if="!values.tariff"
 						type="button"
 						class="d-flex btn btn-sm btn-outline-secondary border-0 align-items-center gap-2 evcc-gray"
-						:class="{ 'mt-2': tariffOptions.length > 0 }"
+						:class="{ 'mt-2': hasTariffChoice(values) }"
 						tabindex="0"
 						@click="addTariff(values)"
 					>
@@ -142,7 +142,7 @@
 <script lang="ts">
 import { defineComponent, type PropType } from "vue";
 import DeviceModalBase from "./DeviceModal/DeviceModalBase.vue";
-import { createDeviceUtils } from "./DeviceModal";
+import { createDeviceUtils, discardTariffs } from "./DeviceModal";
 import type { ApiData, DeviceValues, Product, TemplateParam } from "./DeviceModal";
 import type { ConfigCircuit, ConfigMeter } from "@/types/evcc";
 import { type TemplateGroup, customTemplateOption } from "./DeviceModal/TemplateSelector.vue";
@@ -240,6 +240,13 @@ export default defineComponent({
 			return options;
 		},
 	},
+	mounted() {
+		window.addEventListener("pagehide", this.discardCreatedTariffs);
+	},
+	beforeUnmount() {
+		window.removeEventListener("pagehide", this.discardCreatedTariffs);
+		this.discardCreatedTariffs();
+	},
 	methods: {
 		meterTitle,
 		// the meter reference wins, the user selection covers dedicated without a meter yet
@@ -284,6 +291,9 @@ export default defineComponent({
 		showTariff(values: DeviceValues): boolean {
 			return values.type !== ConfigType.Custom;
 		},
+		hasTariffChoice(values: { tariff?: string }): boolean {
+			return this.tariffOptions.length > 0 || !!values.tariff;
+		},
 		async addTariff(values: { tariff?: string }) {
 			const result = await openModal("tariff", { type: "loadpoint" });
 			if (result.action === "added" && result.name) {
@@ -297,17 +307,16 @@ export default defineComponent({
 		},
 		// circuit tariffs only load while referenced, an unsaved one would linger invisibly
 		async removeCreatedTariffs() {
-			if (isNestedIn("circuit")) return;
-			const names = this.createdTariffs;
-			this.createdTariffs = [];
-			for (const name of names) {
-				try {
-					await createDeviceUtils("tariff").remove(parseInt(name.slice(3)));
-				} catch (e) {
-					console.error(e);
-				}
+			if (isNestedIn("circuit") || this.createdTariffs.length === 0) return;
+			const tariffs = createDeviceUtils("tariff");
+			for (const name of this.createdTariffs.splice(0)) {
+				await tariffs.remove(parseInt(name.slice(3))).catch(console.error);
 			}
-			if (names.length > 0) this.$emit("changed");
+			this.$emit("changed");
+		},
+		// leaving the page or closing the tab never closes the dialog
+		discardCreatedTariffs() {
+			discardTariffs(this.createdTariffs.splice(0));
 		},
 		parentTitle(name: string): string {
 			return this.circuits.find((c) => c.name === name)?.deviceTitle || name;

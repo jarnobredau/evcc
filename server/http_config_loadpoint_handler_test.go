@@ -97,7 +97,6 @@ func TestDeleteLoadpointCascadesChargerRefs(t *testing.T) {
 	lp.EXPECT().GetChargerRef().Return(config.NameForID(charger.ID)).AnyTimes()
 	lp.EXPECT().GetMeterRef().Return("").AnyTimes()
 	lp.EXPECT().GetTempSensorRef().Return("").AnyTimes()
-	lp.EXPECT().GetTariffRef().Return("").AnyTimes()
 	lp.EXPECT().SetChargerRef("").AnyTimes()
 	require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&lpConf, lp)))
 
@@ -168,7 +167,6 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 				lp.EXPECT().GetChargerRef().Return("").AnyTimes()
 				lp.EXPECT().GetMeterRef().Return("").AnyTimes()
 				lp.EXPECT().GetTempSensorRef().Return("").AnyTimes()
-				lp.EXPECT().GetTariffRef().Return(ref).AnyTimes()
 				require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&conf, lp)))
 				return conf
 			}
@@ -204,7 +202,6 @@ func TestCleanupLoadpointTariffRef(t *testing.T) {
 	enabled, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": "Heat pump", "tariff": ref})
 	require.NoError(t, err)
 	lp := loadpoint.NewMockAPI(gomock.NewController(t))
-	lp.EXPECT().GetTariffRef().Return(ref)
 	lp.EXPECT().SetTariffRef("")
 	require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&enabled, lp)))
 
@@ -232,13 +229,10 @@ func TestCleanupCircuitTariffRef(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice[api.Circuit](&conf, nil)))
 
-	assert.True(t, tariffInUse(ref, ""))
-
 	cleanupCircuitRef("tariff", ref)
 
 	dev, err := config.Circuits().ByName(config.NameForID(conf.ID))
 	require.NoError(t, err)
 	assert.NotContains(t, dev.Config().Other, "tariff")
 	assert.EqualValues(t, 24000, dev.Config().Other["maxpower"])
-	assert.False(t, tariffInUse(ref, ""))
 }

@@ -663,7 +663,7 @@ import DeviceRefBox from "./DeviceRefBox.vue";
 import NewDeviceButton from "./NewDeviceButton.vue";
 import InvalidReferenceAlert from "./InvalidReferenceAlert.vue";
 import CreateFlowStatus from "./CreateFlowStatus.vue";
-import { handleError, customChargerName, createDeviceUtils } from "./DeviceModal";
+import { handleError, customChargerName, createDeviceUtils, discardTariffs } from "./DeviceModal";
 import { getModal, openModal, replaceModal, closeModal } from "@/configModal";
 import {
 	CHARGE_MODE,
@@ -997,12 +997,9 @@ export default {
 		// tariff of the nearest circuit with one, applies while the loadpoint has none of its own
 		inheritedTariff(): string {
 			if (this.values.tariff) return "";
-			const seen = new Set<string>();
-			let name = this.values.circuit;
-			while (name && !seen.has(name)) {
-				seen.add(name);
-				const circuit = this.circuits.find((c) => c.name === name);
-				if (!circuit) return "";
+			let circuit = this.circuits.find((c) => c.name === this.values.circuit);
+			// bounded by the number of circuits, a parent cycle must not hang the dialog
+			for (let i = 0; circuit && i < this.circuits.length; i++) {
 				const ref = circuit.config?.tariff;
 				if (ref) {
 					const tariff = this.tariffOptions.find((t) => t.key === ref)?.name || ref;
@@ -1014,7 +1011,7 @@ export default {
 				// the circuit with PV and battery inherits no tariff from outside
 				if (String(circuit.config?.generation) === "true") return "";
 				const parent = circuit.config?.parent;
-				name = typeof parent === "string" ? parent : undefined;
+				circuit = this.circuits.find((c) => c.name === parent);
 			}
 			return "";
 		},
@@ -1254,14 +1251,10 @@ export default {
 				this.values.tariff = JSON.parse(this.baseline).tariff || "";
 			}
 		},
-		// leaving the page or closing the tab never dismisses the dialog, keepalive outlives the page
+		// leaving the page or closing the tab never dismisses the dialog
 		discardCreatedTariffs() {
 			this.revertCreatedTariff();
-			for (const name of this.createdTariffs) {
-				const url = api.getUri({ url: `config/devices/tariff/${name.slice(3)}` });
-				fetch(url, { method: "DELETE", keepalive: true }).catch(console.error);
-			}
-			this.createdTariffs = [];
+			discardTariffs(this.createdTariffs.splice(0));
 		},
 		async editMeter() {
 			const meter = this.meters.find((m) => m.name === this.values.meter);

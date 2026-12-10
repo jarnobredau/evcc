@@ -79,7 +79,7 @@ func loadpointSlots(from, to time.Time) (map[int64]map[int]lpSlot, error) {
 // grid price where loadpoints have their own price. Nil without such prices.
 func gridCostDeltas(from, to time.Time) (map[int64]float64, error) {
 	var count int64
-	if err := db.Instance.Model(new(loadpointTariff)).Where("ts >= ? AND ts < ?", from.Unix(), to.Unix()).Limit(1).Count(&count).Error; err != nil || count == 0 {
+	if err := db.Instance.Model(new(loadpointTariff)).Where("ts >= ? AND ts < ? AND grid IS NOT NULL", from.Unix(), to.Unix()).Limit(1).Count(&count).Error; err != nil || count == 0 {
 		return nil, err
 	}
 
