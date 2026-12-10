@@ -1463,17 +1463,18 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 	nonChargePower := homePower + max(0, -state.battery.Power)
 	greenShareHome := site.greenShare(0, homePower)
 	greenShareLoadpoints := site.greenShare(nonChargePower, nonChargePower+totalChargePower)
+	shares := site.loadpointGreenShares(nonChargePower)
 
 	// TODO
 	if lp != nil {
 		lp.Update(
 			site.loadpointSitePower(lp, res), state.battery.Power, site.loadpointRates(lp, consumption), feedin, res.batteryBuffered, res.batteryStart,
-			greenShareLoadpoints, site.effectivePrice(site.loadpointGridTariff(lp), greenShareLoadpoints), site.effectiveCo2(greenShareLoadpoints),
+			shares[lp], site.effectivePrice(site.loadpointGridTariff(lp), shares[lp]), site.effectiveCo2(shares[lp]),
 			site.dimState,
 		)
 	}
 
-	site.publishTariffs(greenShareHome, greenShareLoadpoints)
+	site.publishTariffs(greenShareHome, greenShareLoadpoints, shares)
 
 	if telemetry.Enabled() && totalChargePower > standbyPower {
 		go telemetry.UpdateChargeProgress(site.log, totalChargePower, greenShareLoadpoints, len(site.activeLoadpoints()))
@@ -1539,7 +1540,7 @@ func (site *Site) prepare() {
 	}
 
 	site.publishVehicles()
-	site.publishTariffs(0, 0)
+	site.publishTariffs(0, 0, nil)
 	vehicle.Publish = site.publishVehicles
 	vehicle.Owner = site.coordinator.Owner
 }

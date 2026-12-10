@@ -476,7 +476,7 @@ func accumulate(from, to time.Time, stock batStock) (*flowAcc, error) {
 	// the reads are bound by page lookups and run side by side on WAL readers
 	var perSlot map[int64][]slotEnergy
 	var slots []flowSlot
-	var prices map[int64]map[int]float64
+	var lps map[int64]map[int]lpSlot
 	var eg errgroup.Group
 	eg.Go(func() error {
 		var err error
@@ -490,7 +490,7 @@ func accumulate(from, to time.Time, stock batStock) (*flowAcc, error) {
 	})
 	eg.Go(func() error {
 		var err error
-		prices, err = loadpointPrices(from, to)
+		lps, err = loadpointSlots(from, to)
 		return err
 	})
 	if err := eg.Wait(); err != nil {
@@ -498,18 +498,22 @@ func accumulate(from, to time.Time, stock batStock) (*flowAcc, error) {
 	}
 
 	for _, s := range slots {
-		acc.addSlot(s, perSlot[s.Ts], prices[s.Ts])
+		acc.addSlot(s, perSlot[s.Ts], lps[s.Ts])
 	}
 
 	return acc, nil
 }
 
 // addSlot attributes one slot, loadpoints with an own grid price pay it for their grid share
-func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, prices map[int]float64) {
-	// the slot's loadpoints add up to their sink
+func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]lpSlot) {
+	// the slot's loadpoints add up to their sink, by meter level own energy reaches inner levels first
+	levels := make(map[int]float64)
 	for _, se := range slotEntities {
 		if se.Group == Loadpoint {
 			s.Loadpoint += se.energy
+			if se.energy > 0 {
+				levels[lps[se.Id].level] += se.energy
+			}
 		}
 	}
 
@@ -546,6 +550,7 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, prices map[in
 
 	gi := slices.Index(flowSources, Grid)
 	var delta, baseline float64 // grid import cost and reference price difference of own prices
+	sinks := splitSink(lpSink, levels)
 
 	var tracked float64
 	for _, se := range slotEntities {
@@ -555,12 +560,14 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, prices map[in
 			continue
 		}
 
-		se.share(s, se.energy, lpSink, s.Loadpoint)
-		if price, ok := prices[se.Id]; ok && s.Grid != nil && s.Loadpoint > 0 {
-			d := se.energy * lpSink[gi] / s.Loadpoint * (price - *s.Grid)
+		ls := lps[se.Id]
+		sink, energy := sinks[ls.level], levels[ls.level]
+		se.share(s, se.energy, sink, energy)
+		if ls.grid != nil && s.Grid != nil && energy > 0 {
+			d := se.energy * sink[gi] / energy * (*ls.grid - *s.Grid)
 			se.Flows[gi].Cost += d
 			delta += d
-			baseline += se.energy * (price - *s.Grid)
+			baseline += se.energy * (*ls.grid - *s.Grid)
 		}
 	}
 	acc.Flows[gi][slices.Index(flowSinks, Loadpoint)].Cost += delta
@@ -589,6 +596,32 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, prices map[in
 	if delta != 0 {
 		acc.deltas[s.Ts] = delta
 	}
+}
+
+// splitSink splits the loadpoints' source split between the meter levels, inner levels taking
+// own energy first. Each level's part scales with the share of the covered energy it consumed.
+func splitSink(sink [3]float64, levels map[int]float64) map[int][3]float64 {
+	var covered, metered float64
+	for _, e := range sink {
+		covered += e
+	}
+	for _, e := range levels {
+		metered += e
+	}
+
+	res := make(map[int][3]float64, len(levels))
+	rest := sink
+	for _, level := range slices.Sorted(maps.Keys(levels)) {
+		need := levels[level] * covered / metered
+		var part [3]float64
+		for i := range flowSources {
+			part[i] = max(0, min(need, rest[i]))
+			rest[i] -= part[i]
+			need -= part[i]
+		}
+		res[level] = part
+	}
+	return res
 }
 
 // result rounds the attribution and names its entities

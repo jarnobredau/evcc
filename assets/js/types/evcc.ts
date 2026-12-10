@@ -552,6 +552,8 @@ export interface ConfigCircuit extends Entity<{
   meter?: string;
   parent: string;
   tariff?: string;
+  /** Solar and battery are connected inside this circuit. Template values arrive as strings. */
+  generation?: boolean | string;
   title?: string;
 }> {
   deviceProduct: string;
