@@ -2,7 +2,9 @@ package server
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,13 +136,12 @@ func updateSiteHandler(site site.API) http.HandlerFunc {
 		// applies live, the circuits sum up their consumers each cycle
 		if payload.ConsumerCircuits != nil {
 			circuits := *payload.ConsumerCircuits
-			for meter, circuit := range circuits {
-				if !validateRefs(w, []string{meter}) {
-					return
-				}
-				if circuit == "" {
-					delete(circuits, meter)
-				} else if _, err := config.Circuits().ByName(circuit); err != nil {
+			maps.DeleteFunc(circuits, func(_, circuit string) bool { return circuit == "" })
+			if !validateRefs(w, slices.Collect(maps.Keys(circuits))) {
+				return
+			}
+			for _, circuit := range circuits {
+				if _, err := config.Circuits().ByName(circuit); err != nil {
 					jsonError(w, http.StatusBadRequest, err)
 					return
 				}

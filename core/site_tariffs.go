@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -277,50 +278,38 @@ func siteGenerationCircuit() api.Circuit {
 	return lo.FirstOrEmpty(circuit.GenerationCircuits())
 }
 
-// containsCircuit returns whether c is parent or one of its descendants
-func containsCircuit(parent, c api.Circuit) bool {
+// meterLevel returns the meter level of a device in circuit c: 0 inside the circuit with PV and battery,
+// else the number of parent steps from there to the nearest circuit containing c. Devices outside the
+// circuit tree sit at its root. Without a marked circuit, devices with an own grid tariff are taken to
+// sit in front of the house meter.
+func meterLevel(gen, c api.Circuit, ownTariff bool) int {
+	if gen == nil {
+		if ownTariff {
+			return 1
+		}
+		return 0
+	}
+
+	var outward []api.Circuit
+	for g := gen; g != nil; g = g.GetParent() {
+		outward = append(outward, g)
+	}
 	for ; c != nil; c = c.GetParent() {
-		if c == parent {
-			return true
+		if i := slices.Index(outward, c); i >= 0 {
+			return i
 		}
 	}
-	return false
+	return len(outward) - 1
 }
 
-// loadpointLevel returns the loadpoint's meter level: 0 inside the circuit with PV and battery, else the
-// number of parent steps from there to the nearest circuit containing the loadpoint. Loadpoints outside
-// the circuit tree sit at its root. Without a marked circuit, loadpoints with an own grid tariff are taken
-// to sit in front of the house meter.
+// loadpointLevel returns the loadpoint's meter level, see meterLevel
 func (site *Site) loadpointLevel(gen api.Circuit, lp loadpoint.API) int {
-	if gen == nil {
-		if site.ownGridTariff(lp) != nil {
-			return 1
-		}
-		return 0
-	}
-	return circuitLevel(gen, lp.GetCircuit())
+	return meterLevel(gen, lp.GetCircuit(), gen == nil && site.ownGridTariff(lp) != nil)
 }
 
-// consumerLevel returns the meter level of a consumer meter in a circuit, see loadpointLevel
+// consumerLevel returns the meter level of a consumer meter in a circuit, see meterLevel
 func (site *Site) consumerLevel(gen api.Circuit, c consumerLoad) int {
-	if gen == nil {
-		if site.consumerGridTariff(c) != nil {
-			return 1
-		}
-		return 0
-	}
-	return circuitLevel(gen, c.circuit)
-}
-
-// circuitLevel returns the number of parent steps from gen to the nearest circuit containing c
-func circuitLevel(gen, c api.Circuit) int {
-	var level int
-	for g := gen; !containsCircuit(g, c); level++ {
-		if g = g.GetParent(); g == nil {
-			break
-		}
-	}
-	return level
+	return meterLevel(gen, c.circuit, gen == nil && site.consumerGridTariff(c) != nil)
 }
 
 // loadpointGreenShares splits the green power left after nonChargePower between the loadpoints by meter
@@ -329,33 +318,26 @@ func circuitLevel(gen, c api.Circuit) int {
 func (site *Site) loadpointGreenShares(nonChargePower float64) map[loadpoint.API]float64 {
 	gen := siteGenerationCircuit()
 	levels := make(map[loadpoint.API]int)
-
-	var power []float64
-	add := func(level int, p float64) {
-		for len(power) <= level {
-			power = append(power, 0)
-		}
-		power[level] += p
-	}
+	power := make(map[int]float64)
 
 	for _, lp := range site.activeLoadpoints() {
 		level := site.loadpointLevel(gen, lp)
 		levels[lp] = level
-		add(level, max(0, lp.GetChargePower()))
+		power[level] += max(0, lp.GetChargePower())
 	}
 
 	for _, c := range site.consumerLoads {
 		if level := site.consumerLevel(gen, c); level > 0 {
-			add(level, c.power)
+			power[level] += c.power
 			nonChargePower -= c.power
 		}
 	}
 
-	shares := make([]float64, len(power))
+	shares := make(map[int]float64, len(power))
 	from := max(0, nonChargePower)
-	for level, p := range power {
-		shares[level] = site.greenShare(from, from+p)
-		from += p
+	for _, level := range slices.Sorted(maps.Keys(power)) {
+		shares[level] = site.greenShare(from, from+power[level])
+		from += power[level]
 	}
 
 	res := make(map[loadpoint.API]float64, len(levels))
@@ -489,13 +471,14 @@ func (site *Site) persistTariffs() {
 			continue
 		}
 
+		own := site.ownGridTariff(lp)
 		var price *float64
-		if r, err := tariff.At(site.ownGridTariff(lp), slot); err == nil {
+		if r, err := tariff.At(own, slot); err == nil {
 			price = &r.Value
 		}
 
 		// loadpoints in the house branch on the site price need no row
-		if level := site.loadpointLevel(gen, lp); price != nil || level > 0 {
+		if level := meterLevel(gen, lp.GetCircuit(), own != nil); price != nil || level > 0 {
 			if err := lp.chargeEnergy.PersistGridTariff(slot, price, level); err != nil {
 				site.log.ERROR.Printf("persist loadpoint tariff: %v", err)
 			}
@@ -508,12 +491,13 @@ func (site *Site) persistTariffs() {
 			continue
 		}
 
+		own := site.consumerGridTariff(c)
 		var price *float64
-		if r, err := tariff.At(site.consumerGridTariff(c), slot); err == nil {
+		if r, err := tariff.At(own, slot); err == nil {
 			price = &r.Value
 		}
 
-		if level := site.consumerLevel(gen, c); price != nil || level > 0 {
+		if level := meterLevel(gen, c.circuit, own != nil); price != nil || level > 0 {
 			if err := col.PersistGridTariff(slot, price, level); err != nil {
 				site.log.ERROR.Printf("persist consumer tariff: %v", err)
 			}

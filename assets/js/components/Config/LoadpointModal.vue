@@ -657,7 +657,7 @@ import GenericModal from "../Helper/GenericModal.vue";
 import chargeModeLabelKey from "@/utils/chargeModeLabel";
 import deepClone from "@/utils/deepClone";
 import sleep from "@/utils/sleep";
-import { circuitOptions } from "@/utils/circuits";
+import { circuitOptions, circuitTitle } from "@/utils/circuits";
 import formatter, { POWER_UNIT } from "@/mixins/formatter";
 import DeviceRefBox from "./DeviceRefBox.vue";
 import NewDeviceButton from "./NewDeviceButton.vue";
@@ -1006,8 +1006,10 @@ export default {
 				const ref = circuit.config?.tariff;
 				if (ref) {
 					const tariff = this.tariffOptions.find((t) => t.key === ref)?.name || ref;
-					const title = circuit.deviceTitle || circuit.config?.title || circuit.name;
-					return this.$t("config.loadpoint.tariffInherited", { tariff, circuit: title });
+					return this.$t("config.loadpoint.tariffInherited", {
+						tariff,
+						circuit: circuitTitle(circuit),
+					});
 				}
 				const parent = circuit.config?.parent;
 				name = typeof parent === "string" ? parent : undefined;
