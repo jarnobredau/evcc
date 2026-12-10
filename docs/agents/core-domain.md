@@ -136,6 +136,15 @@ Home and loadpoint consumption each split into PV, battery and grid. PV covers t
 
 Types: `TariffUsageGrid`, `TariffUsageFeedIn`, `TariffUsageCo2`, `TariffUsagePlanner`, `TariffUsageSolar`
 
+### Loadpoint grid tariff
+
+A loadpoint can reference its own grid import tariff (`tariff`, e.g. a heat pump tariff), falling back to the site grid tariff.
+
+- **Metering**: the site grid meter measures at the grid connection (Z1), as evcc requires anyway. The loadpoint sits before the house meter (Z2) of a meter cascade and is billed as Z1 minus Z2. Solar and battery cover home first, the loadpoint pays its own price for its grid share and battery energy at `battery.price`. Not modeled: mixed levels, i.e. own-tariff loadpoints before Z2 next to loadpoints behind Z2 (all loadpoints share one PV, battery and grid split).
+- **Accounting**: session cost and reference price, live price (`tariffPriceLoadpoints`: charge-power weighted, the site effective price while nothing charges) and the energy page use it.
+- **Planning**: the own tariff replaces the site planner tariff for the loadpoint's planner, smart cost limit, flexibility and the battery lock on smart cost charging (`loadpointPlannerTariff`, `loadpointRates`), unless the site plans by CO2. A static own tariff disables the smart cost limit. The loadpoint publishes `smartCostAvailable`, `smartCostType` and `smartCostRates`, the UI uses them instead of the site's values. The optimizer itself plans with the site tariffs, only bridging a gap between two of its plan slots (`optimizerPlanGap`) compares the loadpoint's own prices.
+- **Lifecycle**: the ref is part of the dynamic config and resolved on use, so it applies without restart (loadpoints are configured before tariffs). Unreferenced db tariffs are not loaded at startup, so the UI creates such tariffs only from the loadpoint dialog and deletes them again on cancel. Deleting the loadpoint or changing or removing its tariff deletes the old tariff unless the site or another loadpoint uses it. Deleting a tariff clears loadpoint refs.
+
 ### Smart Features
 - **Cheap-tariff override** — rate below threshold -> fast charge
 - **Smart feed-in** — feed-in rate above threshold -> prioritize export

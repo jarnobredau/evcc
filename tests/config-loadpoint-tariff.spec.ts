@@ -1,0 +1,90 @@
+import { test, expect, type Page } from "@playwright/test";
+import { start, stop, restart, baseUrl } from "./evcc";
+import {
+  expectModalVisible,
+  expectModalHidden,
+  LoadpointType,
+  addDemoCharger,
+  newLoadpoint,
+} from "./utils";
+
+test.use({ baseURL: baseUrl() });
+test.describe.configure({ mode: "parallel" });
+
+test.afterEach(async () => {
+  await stop();
+});
+
+async function addTariff(page: Page, title: string, price: string): Promise<void> {
+  const lpModal = page.getByTestId("loadpoint-modal");
+  const tariffModal = page.getByTestId("tariff-modal");
+
+  await lpModal.getByRole("button", { name: "Add grid import tariff" }).click();
+  await expectModalVisible(tariffModal);
+  await tariffModal.getByLabel("Title").fill(title);
+  await tariffModal.getByLabel("Price").fill(price);
+  await tariffModal.getByRole("button", { name: "Validate & save" }).click();
+  await expectModalHidden(tariffModal);
+  await expectModalVisible(lpModal);
+}
+
+test.describe("loadpoint tariff", async () => {
+  test("create, share and delete with loadpoint", async ({ page }) => {
+    await start();
+    await page.goto("/#/config");
+
+    const lpModal = page.getByTestId("loadpoint-modal");
+    const tariffCard = page.getByTestId("tariff-loadpoint");
+
+    // create from the heater's dialog, selected right away
+    await newLoadpoint(page, "Heat pump", LoadpointType.Heating);
+    await addDemoCharger(page, LoadpointType.Heating);
+    await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
+    await addTariff(page, "Heat pump tariff", "23");
+    await lpModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(lpModal);
+
+    await expect(tariffCard).toContainText("Heat pump tariff");
+    await expect(tariffCard).toContainText(["Used by", "Heat pump"].join(""));
+
+    // a second loadpoint picks the same tariff
+    await newLoadpoint(page, "Garage", LoadpointType.Charging);
+    await addDemoCharger(page, LoadpointType.Charging);
+    await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
+    await lpModal
+      .getByLabel("Grid import tariff")
+      .selectOption({ label: "Heat pump tariff · 23.0 ct/kWh" });
+    await lpModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(lpModal);
+
+    // referenced tariffs survive a restart
+    await restart();
+    await page.goto("/#/config");
+    await expect(tariffCard).toContainText(["Used by", "Heat pump, Garage"].join(""));
+
+    // deleting one loadpoint keeps the shared tariff, deleting the last removes it
+    for (const [title, count] of [
+      ["Heat pump", 1],
+      ["Garage", 0],
+    ] as const) {
+      await page
+        .getByTestId("loadpoint")
+        .filter({ hasText: title })
+        .getByRole("button", { name: "edit" })
+        .click();
+      await expectModalVisible(lpModal);
+      await lpModal.getByRole("button", { name: "Delete" }).click();
+      await expectModalHidden(lpModal);
+      await expect(tariffCard).toHaveCount(count);
+    }
+
+    // cancel removes a created tariff
+    await newLoadpoint(page, "Heat pump", LoadpointType.Heating);
+    await addDemoCharger(page, LoadpointType.Heating);
+    await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
+    await addTariff(page, "Heat pump tariff", "23");
+    await lpModal.getByRole("button", { name: "Close" }).click();
+    await expectModalHidden(lpModal);
+    await expect(tariffCard).toHaveCount(0);
+  });
+});

@@ -350,6 +350,7 @@
           "energy": "Erzeugt"
         }
       },
+      "usedBy": "Genutzt von",
       "vehicleLimitSoc": "Fahrzeuglimit",
       "yes": "Ja"
     },
@@ -531,6 +532,7 @@
         "heating": "Heizgerät hinzufügen"
       },
       "addMeter": "Zähler hinzufügen",
+      "addTariff": "Netzbezugstarif hinzufügen",
       "addTempSensor": "Temperatursensor hinzufügen",
       "advancedConfig": "Erweiterte Konfiguration",
       "cancel": "Abbrechen",
@@ -626,6 +628,8 @@
       "save": "Speichern",
       "solarShareReset": "Schwellwerte entfernen",
       "solarTitle": "PV-Überschussverhalten",
+      "tariffHelp": "Eigener Preis für den Netzbezug, z. B. Wärmepumpentarif in einer Zählerkaskade. PV- und Batteriestrom versorgen zuerst das Haus. Leer: Netzbezugstarif der Anlage.",
+      "tariffLabel": "Netzbezugstarif",
       "temperatureRangeHelp": "Anzeigebereich für den Temperaturbalken. Beeinflusst die Regelung nicht.",
       "temperatureRangeTitle": "Temperaturbereich",
       "tempSensorHelp": "Externer Sensor. Ersetzt die vom Gerät gemeldete Temperatur.",
@@ -1161,6 +1165,12 @@
         "titleEdit": "Netzbezugstarif bearbeiten"
       },
       "legacyWarning": "Neue Tarifkonfiguration verfügbar! Entferne die Konfiguration hier und speichere, um den neuen geführten Prozess zu nutzen.",
+      "loadpoint": {
+        "description": "Netzbezugstarif für einen Ladepunkt oder eine Heizung mit eigenem Zähler, z. B. ein Wärmepumpentarif. Mehrere Ladepunkte und Heizungen können ihn gemeinsam nutzen.",
+        "titleAdd": "Separaten Netzbezugstarif hinzufügen",
+        "titleEdit": "Separaten Netzbezugstarif bearbeiten",
+        "titleExample": "Wärmepumpe"
+      },
       "option": {
         "co2": "CO₂-Vorhersage hinzufügen",
         "feedIn": "Einspeisevergütung hinzufügen",
@@ -1194,6 +1204,7 @@
         "co2": "CO₂ Vorhersage",
         "feedIn": "Einspeisetarif",
         "grid": "Netzbezugspreis",
+        "loadpoint": "Separater Netzbezugspreis",
         "planner": "Planer",
         "solar": "PV",
         "temperature": "Temperaturvorhersage"

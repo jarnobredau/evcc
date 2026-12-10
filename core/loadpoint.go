@@ -103,6 +103,7 @@ type Loadpoint struct {
 	VehicleRef    string `mapstructure:"vehicle"`    // Vehicle reference
 	MeterRef      string `mapstructure:"meter"`      // Charge meter reference
 	TempSensorRef string `mapstructure:"tempSensor"` // Temp sensor reference (heating devices)
+	TariffRef     string `mapstructure:"tariff"`     // Grid tariff reference overriding the site grid tariff
 
 	Soc             loadpoint.SocConfig
 	Enable, Disable loadpoint.ThresholdConfig
@@ -165,6 +166,8 @@ type Loadpoint struct {
 
 	// charge planning
 	planner          *planner.Planner
+	plannerTariff    api.Tariff       // own grid tariff or site planner tariff, resolved on use
+	smartCostRates   forecastSeries   // last published own tariff rates, written by the site loop only
 	planTime         time.Time        // time goal
 	planStrategy     api.PlanStrategy // plan strategy (precondition, continuous)
 	planEnergy       float64          // Plan charge energy in kWh (dumb vehicles)
