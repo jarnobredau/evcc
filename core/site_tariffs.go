@@ -154,10 +154,17 @@ type tariffCircuit interface {
 	HasGeneration() bool
 }
 
-// loadpointTariffRef returns the loadpoint's own tariff reference, else the one of its nearest circuit with a tariff.
+// tariffLoad is a loadpoint or consumer meter that can pay its own grid tariff
+type tariffLoad interface {
+	GetCircuit() api.Circuit
+	GetCircuitRef() string
+	GetTariffRef() string
+}
+
+// loadpointTariffRef returns the load's own tariff reference, else the one of its nearest circuit with a tariff.
 // The circuit with PV and battery sits behind its own meter and inherits no tariff from outside.
 // Circuits resolve from the stored config, so an edited tariff applies before a restart replaces the running circuits.
-func loadpointTariffRef(lp loadpoint.API) string {
+func loadpointTariffRef(lp tariffLoad) string {
 	if ref := lp.GetTariffRef(); ref != "" {
 		return ref
 	}
@@ -179,8 +186,8 @@ func loadpointTariffRef(lp loadpoint.API) string {
 	return ""
 }
 
-// ownGridTariff returns the grid tariff of the loadpoint or its circuit, nil if none is set or available.
-func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
+// ownGridTariff returns the grid tariff of the load or its circuit, nil if none is set or available.
+func (site *Site) ownGridTariff(lp tariffLoad) api.Tariff {
 	ref := loadpointTariffRef(lp)
 	if ref == "" {
 		return nil
@@ -297,8 +304,8 @@ func meterLevel(gen, c api.Circuit, ownTariff bool) int {
 	return len(outward) - 1
 }
 
-// loadpointLevel returns the loadpoint's meter level, see meterLevel
-func (site *Site) loadpointLevel(gen api.Circuit, lp loadpoint.API) int {
+// loadpointLevel returns the meter level of a loadpoint or consumer meter, see meterLevel
+func (site *Site) loadpointLevel(gen api.Circuit, lp tariffLoad) int {
 	return meterLevel(gen, lp.GetCircuit(), gen == nil && site.ownGridTariff(lp) != nil)
 }
 
@@ -309,6 +316,7 @@ type sourceShare struct {
 
 // loadpointSourceShares splits the PV and battery power left after nonChargePower between the loadpoints by meter
 // level. Home and the circuit with PV and battery come first, each level further out gets what is left.
+// Consumer meters in an outer circuit take their level's share, nonChargePower excludes them (innerHomePower).
 func (site *Site) loadpointSourceShares(nonChargePower float64) map[loadpoint.API]sourceShare {
 	gen := site.genCircuit
 	levels := make(map[loadpoint.API]int)
@@ -320,6 +328,10 @@ func (site *Site) loadpointSourceShares(nonChargePower float64) map[loadpoint.AP
 		power[level] += max(0, lp.GetChargePower())
 	}
 
+	for level, p := range site.outerConsumerPower(gen) {
+		power[level] += p
+	}
+
 	shares := make(map[int]sourceShare, len(power))
 	from := max(0, nonChargePower)
 	for _, level := range slices.Sorted(maps.Keys(power)) {
@@ -329,6 +341,46 @@ func (site *Site) loadpointSourceShares(nonChargePower float64) map[loadpoint.AP
 	}
 
 	return lo.MapValues(levels, func(level int, _ loadpoint.API) sourceShare { return shares[level] })
+}
+
+// outerConsumerPower returns the power of the consumer meters in an outer circuit by meter level.
+// A meter failing too long counts as home again, its held power is only a guess.
+func (site *Site) outerConsumerPower(gen api.Circuit) map[int]float64 {
+	res := make(map[int]float64)
+	for _, c := range site.consumerLoads {
+		if c.stale {
+			continue
+		}
+		if level := site.loadpointLevel(gen, c); level > 0 {
+			res[level] += c.power
+		}
+	}
+	return res
+}
+
+// innerHomePower returns the home power without the consumer meters in an outer circuit
+func (site *Site) innerHomePower(homePower float64) float64 {
+	return max(0, homePower-lo.Sum(lo.Values(site.outerConsumerPower(site.genCircuit))))
+}
+
+// loadpointsShare returns the charging loadpoints' source share weighted by charge power, idle without charging.
+// Outer consumers shift the levels, so it can differ from the share of all charge power after nonChargePower.
+func (site *Site) loadpointsShare(shares map[loadpoint.API]sourceShare, idle sourceShare) sourceShare {
+	var res sourceShare
+	var weights float64
+
+	for _, lp := range site.activeLoadpoints() {
+		power := max(0, lp.GetChargePower())
+		res.pv += shares[lp].pv * power
+		res.battery += shares[lp].battery * power
+		weights += power
+	}
+
+	if weights == 0 {
+		return idle
+	}
+
+	return sourceShare{res.pv / weights, res.battery / weights}
 }
 
 // loadpointsPrice returns the effective price of the charging loadpoints, weighted by their
@@ -457,22 +509,29 @@ func (site *Site) persistTariffs() {
 	}
 
 	gen := site.genCircuit
-	for _, lp := range site.activeLoadpoints() {
-		if lp.chargeEnergy == nil {
-			continue
-		}
-
-		own := site.ownGridTariff(lp)
+	persist := func(col *metrics.Collector, load tariffLoad) {
+		own := site.ownGridTariff(load)
 		var price *float64
 		if r, err := tariff.At(own, slot); err == nil {
 			price = &r.Value
 		}
 
-		// loadpoints in the house branch on the site price need no row
-		if level := meterLevel(gen, lp.GetCircuit(), own != nil); price != nil || level > 0 {
-			if err := lp.chargeEnergy.PersistGridTariff(slot, price, level); err != nil {
-				site.log.ERROR.Printf("persist loadpoint tariff: %v", err)
+		// loads in the house branch on the site price need no row
+		if level := meterLevel(gen, load.GetCircuit(), own != nil); price != nil || level > 0 {
+			if err := col.PersistGridTariff(slot, price, level); err != nil {
+				site.log.ERROR.Printf("persist load tariff: %v", err)
 			}
+		}
+	}
+
+	for _, lp := range site.activeLoadpoints() {
+		if lp.chargeEnergy != nil {
+			persist(lp.chargeEnergy, lp)
+		}
+	}
+	for _, c := range site.consumerLoads {
+		if col := site.collectors[c.ref]; col != nil {
+			persist(col, c)
 		}
 	}
 }

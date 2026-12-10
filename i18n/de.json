@@ -768,6 +768,8 @@
     },
     "meter": {
       "cancel": "Abbrechen",
+      "circuitHelp": "Zählt zum Lastmanagement des Stromkreises und nutzt seinen Netzbezugstarif. Außerhalb des Stromkreises mit PV und Batterie versorgen PV- und Batteriestrom zuerst die inneren Stromkreise.",
+      "circuitLabel": "Stromkreis",
       "convertToConsumer": {
         "confirm": "Wandelt diesen \"zusätzlichen Zähler\" in einen \"Verbraucher\" um.",
         "link": "In Verbraucher umwandeln"
