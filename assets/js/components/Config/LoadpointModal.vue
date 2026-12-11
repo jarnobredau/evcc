@@ -180,6 +180,9 @@
 								></shopicon-regular-plus>
 								{{ $t("config.loadpoint.addTariff") }}
 							</button>
+							<template v-if="inheritedTariff" #footer>
+								<div class="form-text evcc-gray">{{ inheritedTariff }}</div>
+							</template>
 						</FormRow>
 
 						<h6>{{ $t("config.loadpoint.solarTitle") }}</h6>
@@ -649,12 +652,13 @@ import GenericModal from "../Helper/GenericModal.vue";
 import chargeModeLabelKey from "@/utils/chargeModeLabel";
 import deepClone from "@/utils/deepClone";
 import sleep from "@/utils/sleep";
+import { circuitOptions, circuitTitle } from "@/utils/circuits";
 import formatter, { POWER_UNIT } from "@/mixins/formatter";
 import DeviceRefBox from "./DeviceRefBox.vue";
 import NewDeviceButton from "./NewDeviceButton.vue";
 import InvalidReferenceAlert from "./InvalidReferenceAlert.vue";
 import CreateFlowStatus from "./CreateFlowStatus.vue";
-import { handleError, customChargerName, createDeviceUtils } from "./DeviceModal";
+import { handleError, customChargerName, createDeviceUtils, discardTariffs } from "./DeviceModal";
 import { getModal, openModal, replaceModal, closeModal } from "@/configModal";
 import {
 	CHARGE_MODE,
@@ -985,6 +989,24 @@ export default {
 		hasTariffChoice(): boolean {
 			return this.tariffOptions.length > 0 || !!this.values.tariff;
 		},
+		inheritedTariff(): string {
+			if (this.values.tariff) return "";
+			let circuit = this.circuits.find((c) => c.name === this.values.circuit);
+			// bounded by the number of circuits, a parent cycle must not hang the dialog
+			for (let i = 0; circuit && i < this.circuits.length; i++) {
+				const ref = circuit.config?.tariff;
+				if (ref) {
+					const tariff = this.tariffOptions.find((t) => t.key === ref)?.name || ref;
+					return this.$t("config.loadpoint.tariffInherited", {
+						tariff,
+						circuit: circuitTitle(circuit),
+					});
+				}
+				const parent = circuit.config?.parent;
+				circuit = this.circuits.find((c) => c.name === parent);
+			}
+			return "";
+		},
 		defaultModeOptions(): { key: CHARGE_MODE; name: string }[] {
 			// empty option is provided by PropertyField placeholder
 			return [OFF, SMART, NOW].map((key) => ({
@@ -1002,11 +1024,7 @@ export default {
 			return circuit && !this.circuitOptions.some((c) => c.key === circuit);
 		},
 		circuitOptions() {
-			// empty option is provided by PropertyField placeholder
-			return this.circuits.map((c) => ({
-				key: c.name,
-				name: c.deviceTitle || c.config?.title || c.name,
-			}));
+			return circuitOptions(this.circuits);
 		},
 		invalidVehicle() {
 			const { vehicle } = this.values;
@@ -1225,14 +1243,10 @@ export default {
 				this.values.tariff = JSON.parse(this.baseline).tariff || "";
 			}
 		},
-		// leaving the page or closing the tab never dismisses the dialog, keepalive outlives the page
+		// leaving the page or closing the tab never dismisses the dialog
 		discardCreatedTariffs() {
 			this.revertCreatedTariff();
-			for (const name of this.createdTariffs) {
-				const url = api.getUri({ url: `config/devices/tariff/${name.slice(3)}` });
-				fetch(url, { method: "DELETE", keepalive: true }).catch(console.error);
-			}
-			this.createdTariffs = [];
+			discardTariffs(this.createdTariffs.splice(0));
 		},
 		async editMeter() {
 			const meter = this.meters.find((m) => m.name === this.values.meter);

@@ -340,7 +340,7 @@ func updateLoadpointHandler(site site.API) http.HandlerFunc {
 		}
 
 		if ref, _ := configurable.Config().Other["tariff"].(string); ref != oldTariff {
-			if err := deleteLoadpointTariff(site, oldTariff, config.NameForID(id)); err != nil {
+			if err := deleteUnusedTariff(site, oldTariff, config.NameForID(id)); err != nil {
 				jsonError(w, http.StatusBadRequest, err)
 				return
 			}
@@ -373,7 +373,7 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 		}
 
 		ref, _ := lp.Config().Other["tariff"].(string)
-		if err := deleteLoadpointTariff(site, ref, config.NameForID(id)); err != nil {
+		if err := deleteUnusedTariff(site, ref, config.NameForID(id)); err != nil {
 			jsonError(w, http.StatusBadRequest, err)
 			return
 		}
@@ -437,8 +437,8 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 	}
 }
 
-// deleteLoadpointTariff deletes a loadpoint's own tariff unless the site, another loadpoint or a combined tariff uses it
-func deleteLoadpointTariff(site site.API, ref, owner string) error {
+// deleteUnusedTariff deletes the tariff unless something else references it
+func deleteUnusedTariff(site site.API, ref, owner string) error {
 	if ref == "" || tariffInUse(ref, owner) {
 		return nil
 	}

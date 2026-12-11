@@ -551,6 +551,7 @@ export interface ConfigCircuit extends Entity<{
   maxpower?: number;
   meter?: string;
   parent: string;
+  tariff?: string;
   title?: string;
 }> {
   deviceProduct: string;
