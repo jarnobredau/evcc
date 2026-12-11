@@ -25,14 +25,14 @@
 					:socBasedPlanning="!!loadpoint?.socBasedPlanning"
 					:socPerKwh="loadpoint?.socPerKwh"
 					:rangePerSoc="loadpoint?.rangePerSoc"
-					:smartCostType="smartCostType"
+					:smartCostType="loadpoint?.smartCostType"
 					:currency="currency"
 					:mode="loadpoint?.mode"
 					:capacity="vehicle?.capacity"
 					:vehicle="vehicle"
 					:vehicleLimitSoc="loadpoint?.vehicleLimitSoc"
 					:planOverrun="loadpoint?.planOverrun"
-					:forecast="forecast"
+					:forecast="loadpointForecastData"
 					@static-plan-updated="updateStaticPlan"
 					@static-plan-removed="removeStaticPlan"
 					@repeating-plans-updated="updateRepeatingPlans"
@@ -48,12 +48,12 @@ import { defineComponent, type PropType } from "vue";
 import GenericModal from "../Helper/GenericModal.vue";
 import PlansSettings from "./PlansSettings.vue";
 import api from "@/api";
+import { loadpointForecast } from "@/utils/forecast";
 import type {
 	CURRENCY,
 	UiForecast,
 	PlanStrategy,
 	RepeatingPlan,
-	SMART_COST_TYPE,
 	StaticEnergyPlan,
 	StaticPlan,
 	StaticSocPlan,
@@ -70,7 +70,6 @@ export default defineComponent({
 	props: {
 		loadpoints: { type: Array as PropType<UiLoadpoint[]>, default: () => [] },
 		vehicles: { type: Array as PropType<Vehicle[]>, default: () => [] },
-		smartCostType: String as PropType<SMART_COST_TYPE>,
 		currency: String as PropType<CURRENCY>,
 		forecast: Object as PropType<UiForecast>,
 	},
@@ -102,6 +101,9 @@ export default defineComponent({
 		},
 		loadpoint() {
 			return this.loadpoints.find((loadpoint) => loadpoint.id === this.id);
+		},
+		loadpointForecastData() {
+			return loadpointForecast(this.forecast, this.loadpoint?.smartCostRates);
 		},
 		vehicle() {
 			return this.vehicles?.find((v) => v.name === this.loadpoint?.vehicleName);

@@ -4,11 +4,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/evcc-io/evcc/api"
+	"github.com/evcc-io/evcc/api/globalconfig"
+	"github.com/evcc-io/evcc/core/keys"
 	"github.com/evcc-io/evcc/core/loadpoint"
 	"github.com/evcc-io/evcc/db"
+	"github.com/evcc-io/evcc/db/settings"
 	"github.com/evcc-io/evcc/util/config"
 	"github.com/evcc-io/evcc/util/templates"
 	"github.com/gorilla/mux"
@@ -107,4 +111,98 @@ func TestDeleteLoadpointCascadesChargerRefs(t *testing.T) {
 		_, err := config.Chargers().ByName(config.NameForID(id))
 		assert.ErrorIs(t, err, config.ErrNotFound)
 	}
+}
+
+// deleting a loadpoint or replacing its tariff deletes the old tariff unless the site, another loadpoint or a combined tariff still uses it
+func TestDeleteLoadpointOwnTariff(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		shared  bool   // another loadpoint references the tariff
+		site    bool   // the site uses the tariff as grid tariff
+		merged  bool   // a combined tariff references the tariff
+		update  string // update payload instead of deleting the loadpoint
+		deleted bool
+	}{
+		{name: "own", deleted: true},
+		{name: "shared with loadpoint", shared: true},
+		{name: "site grid tariff", site: true},
+		{name: "part of combined tariff", merged: true},
+		{name: "replaced", update: `{"tariff":"db:999"}`, deleted: true},
+		{name: "kept on update", update: `{"title":"Garage"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+			config.Reset()
+			t.Cleanup(func() { _ = settings.Delete(keys.TariffRefs) })
+
+			tariff, err := config.AddConfig(templates.Tariff, map[string]any{"template": "fixed", "price": 0.23}, config.WithProperties(config.Properties{Type: "template"}))
+			require.NoError(t, err)
+			require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&tariff, nil)))
+			ref := config.NameForID(tariff.ID)
+
+			if tc.site {
+				require.NoError(t, settings.SetJson(keys.TariffRefs, globalconfig.TariffRefs{Grid: ref}))
+			}
+
+			if tc.merged {
+				merged, err := config.AddConfig(templates.Tariff, map[string]any{"template": "merged", "primary": ref, "secondary": "db:999"}, config.WithProperties(config.Properties{Type: "template"}))
+				require.NoError(t, err)
+				require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&merged, nil)))
+			}
+
+			addLoadpoint := func(title string) config.Config {
+				conf, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": title, "tariff": ref})
+				require.NoError(t, err)
+				require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&conf, nil)))
+				return conf
+			}
+
+			lpConf := addLoadpoint("Heat pump")
+			if tc.shared {
+				addLoadpoint("Garage")
+			}
+
+			handler, req := deleteLoadpointHandler(deleteCircuitTestSite{}), httptest.NewRequest(http.MethodDelete, "/", nil)
+			if tc.update != "" {
+				handler, req = updateLoadpointHandler(deleteCircuitTestSite{}), httptest.NewRequest(http.MethodPut, "/", strings.NewReader(tc.update))
+			}
+			req = mux.SetURLVars(req, map[string]string{"id": strconv.Itoa(lpConf.ID)})
+			rec := httptest.NewRecorder()
+			handler(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			_, err = config.Tariffs().ByName(ref)
+			if tc.deleted {
+				assert.ErrorIs(t, err, config.ErrNotFound)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+// deleting a tariff clears it from loadpoints, a disabled one keeps it in its stored config
+func TestCleanupLoadpointTariffRef(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	config.Reset()
+
+	const ref = "db:42"
+
+	enabled, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": "Heat pump", "tariff": ref})
+	require.NoError(t, err)
+	lp := loadpoint.NewMockAPI(gomock.NewController(t))
+	lp.EXPECT().SetTariffRef("")
+	require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&enabled, lp)))
+
+	disabled, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": "Garage", "tariff": ref}, config.WithProperties(config.Properties{Disable: true}))
+	require.NoError(t, err)
+	require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&disabled, nil)))
+
+	cleanupLoadpointTariffRef(ref)
+
+	dev, err := config.Loadpoints().ByName(config.NameForID(disabled.ID))
+	require.NoError(t, err)
+	assert.NotContains(t, dev.Config().Other, "tariff")
+	assert.Equal(t, "Garage", dev.Config().Other["title"])
+	assert.True(t, dev.(config.ConfigurableDevice[loadpoint.API]).Properties().Disable)
 }

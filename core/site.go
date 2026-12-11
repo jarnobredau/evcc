@@ -114,6 +114,8 @@ type Site struct {
 	collectors map[string]*metrics.Collector // keyed by meter ref
 	tariffSlot time.Time                     // last persisted tariff slot
 
+	missingTariffs sync.Map // loadpoint tariff refs reported as unavailable
+
 	// cached measurement state, guarded by RWMutex
 	siteState
 
@@ -234,12 +236,11 @@ func (site *Site) Boot(log *util.Logger, loadpoints []*Loadpoint, tariffs *tarif
 		})
 	}
 
-	tariff := site.GetTariff(api.TariffUsagePlanner)
-
 	// give loadpoints access to vehicles and database
 	for _, lp := range site.activeLoadpoints() {
 		lp.coordinator = coordinator.NewAdapter(lp, site.coordinator)
-		lp.planner = planner.New(lp.log, tariff)
+		lp.plannerTariff = &loadpointPlanner{site: site, lp: lp}
+		lp.planner = planner.New(lp.log, lp.plannerTariff)
 
 		if db.Instance != nil {
 			var err error
@@ -1284,7 +1285,7 @@ func (site *Site) updateLoadpoints(rates api.Rates) float64 {
 		wg.Go(func() {
 			power := lp.UpdateChargePowerAndCurrents()
 			lp.updateChargeEnergy()
-			site.prioritizer.UpdateChargePowerFlexibility(lp, rates)
+			site.prioritizer.UpdateChargePowerFlexibility(lp, site.loadpointRates(lp, rates))
 
 			mu.Lock()
 			sum += power
@@ -1372,6 +1373,9 @@ func (site *Site) update(lp updater) {
 
 	// update loadpoints
 	totalChargePower := site.updateLoadpoints(consumption)
+	for _, lp := range site.activeLoadpoints() {
+		site.publishSmartCost(lp)
+	}
 
 	site.updateCircuits()
 	site.applyHemsLimits()
@@ -1463,8 +1467,8 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 	// TODO
 	if lp != nil {
 		lp.Update(
-			site.loadpointSitePower(lp, res), state.battery.Power, consumption, feedin, res.batteryBuffered, res.batteryStart,
-			greenShareLoadpoints, site.effectivePrice(greenShareLoadpoints), site.effectiveCo2(greenShareLoadpoints),
+			site.loadpointSitePower(lp, res), state.battery.Power, site.loadpointRates(lp, consumption), feedin, res.batteryBuffered, res.batteryStart,
+			greenShareLoadpoints, site.effectivePrice(site.loadpointGridTariff(lp), greenShareLoadpoints), site.effectiveCo2(greenShareLoadpoints),
 			site.dimState,
 		)
 	}
@@ -1614,6 +1618,7 @@ func (site *Site) Prepare(valueChan chan<- util.Param, pushChan chan<- messenger
 		}(id)
 
 		lp.Prepare(site, lpUIChan, lpPushChan, site.lpUpdateChan)
+		site.publishSmartCost(lp)
 	}
 }
 
