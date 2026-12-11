@@ -29,6 +29,9 @@ type Circuit struct {
 	meter    api.Meter     // meter to determine current power
 	timeout  time.Duration
 
+	tariffRef  string // grid tariff of the loadpoints in this circuit, resolved on use
+	generation bool
+
 	maxCurrent    float64                 // max allowed current
 	maxPower      float64                 // max allowed power
 	getMaxCurrent func() (float64, error) // dynamic max allowed current
@@ -53,6 +56,8 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.C
 		Title         string         // title
 		ParentRef     string         `mapstructure:"parent"` // parent circuit reference
 		MeterRef      string         `mapstructure:"meter"`  // meter reference
+		TariffRef     string         `mapstructure:"tariff"` // grid tariff reference
+		Generation    bool           // PV and battery are connected inside this circuit
 		MaxCurrent    float64        // the max allowed current
 		MaxPower      float64        // the max allowed power
 		GetMaxCurrent *plugin.Config // dynamic max allowed current
@@ -84,6 +89,8 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.C
 	if err != nil {
 		return nil, err
 	}
+	circuit.tariffRef = cc.TariffRef
+	circuit.generation = cc.Generation
 
 	circuit.getMaxPower, err = cc.GetMaxPower.FloatGetter(ctx)
 	if err != nil {
@@ -144,6 +151,27 @@ func (c *Circuit) SetTitle(title string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.title = title
+}
+
+// GetTariffRef returns the circuit's own grid tariff reference
+func (c *Circuit) GetTariffRef() string {
+	return c.tariffRef
+}
+
+// HasGeneration returns whether PV and battery are connected inside this circuit
+func (c *Circuit) HasGeneration() bool {
+	return c.generation
+}
+
+// GenerationCircuits returns the configured circuits holding PV and battery
+func GenerationCircuits() []api.Circuit {
+	var res []api.Circuit
+	for _, dev := range config.Circuits().Devices() {
+		if c, ok := dev.Instance().(interface{ HasGeneration() bool }); ok && c.HasGeneration() {
+			res = append(res, dev.Instance())
+		}
+	}
+	return res
 }
 
 // GetParent returns the parent circuit

@@ -207,6 +207,39 @@ test.describe("circuit", async () => {
     await expect(rowIn("Home")).toBeVisible();
   });
 
+  test("consumer meter", async ({ page }) => {
+    await start(CONFIG_FAST, CONFIG_CIRCUIT_TREE);
+    await page.goto("/#/config");
+
+    const meterModal = page.getByTestId("meter-modal");
+    const circuit = meterModal.getByLabel("Circuit");
+
+    await page.getByRole("button", { name: "Add consumer" }).click();
+    await expectModalVisible(meterModal);
+    await meterModal.getByRole("button", { name: "Regular consumer" }).click();
+    await meterModal.getByLabel("Title").fill("Sauna");
+    await circuit.selectOption({ label: "Garage" });
+    await meterModal.getByLabel("Manufacturer").selectOption("Demo meter");
+    await meterModal.getByLabel("Power").fill("3500");
+    await meterModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(meterModal);
+
+    // kept after restart
+    await restart(CONFIG_FAST);
+    await page.goto("/#/config");
+    await page.getByTestId("consumer").getByRole("button", { name: "edit" }).click();
+    await expectModalVisible(meterModal);
+    await expect(circuit).toHaveValue("db:9");
+
+    // unassigned on save
+    await circuit.selectOption("");
+    await meterModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(meterModal);
+    await page.getByTestId("consumer").getByRole("button", { name: "edit" }).click();
+    await expectModalVisible(meterModal);
+    await expect(circuit).toHaveValue("");
+  });
+
   test("via config ui", async ({ page }) => {
     await start(CONFIG_FAST);
     await page.goto("/#/config");
@@ -251,6 +284,10 @@ test.describe("circuit", async () => {
       .getByLabel("Circuit", { exact: true })
       .selectOption({ label: "Static circuit" });
     await circuitModal.getByLabel("Maximum current").fill("10");
+    await circuitModal.getByRole("button", { name: "Show advanced settings" }).click();
+    await circuitModal
+      .getByRole("radio", { name: "Solar and battery in this circuit: yes" })
+      .click();
     await circuitModal.getByRole("button", { name: "Save" }).click();
     await expectModalHidden(circuitModal);
     await expectModalVisible(circuitsModal);
@@ -298,6 +335,12 @@ test.describe("circuit", async () => {
     // editing the root keeps the published hierarchy intact before restart
     await page.getByTestId("circuits").getByRole("button", { name: "edit" }).click();
     await expectModalVisible(circuitsModal);
+    await expect(circuitsModal.getByRole("button", { name: "Circuit Child" })).toContainText(
+      "Solar & battery"
+    );
+    await expect(circuitsModal.getByRole("button", { name: "Circuit Main" })).not.toContainText(
+      "Solar & battery"
+    );
     await circuitsModal.getByRole("button", { name: "edit" }).first().click();
     await expectModalVisible(circuitModal);
     await circuitModal.getByLabel("Title").fill("Main renamed");

@@ -170,6 +170,7 @@
     },
     "circuit": {
       "addMeter": "Dedizierten Energiezähler hinzufügen",
+      "addTariff": "Netzbezugstarif hinzufügen",
       "custom": "Benutzerdefinierter Stromkreis",
       "deleteChildrenFirst": "Um diesen Stromkreis zu löschen, müssen zuerst die untergeordneten Stromkreise gelöscht werden.",
       "meterDedicated": "Dedizierter Zähler",
@@ -185,6 +186,8 @@
       "meterSelectionLabel": "Zählerauswahl",
       "meterSelectionWarningNoMeter": "Der Hausverbrauch ist nicht enthalten, die Grenzen können dadurch überschritten werden. Für den Hauptstromkreis wird ein Zähler dringend empfohlen.",
       "parentCircuit": "Übergeordneter Stromkreis",
+      "tariffHelp": "Eigener Preis für den Netzbezug der Ladepunkte in diesem Stromkreis, z. B. Wärmepumpentarif in einer Zählerkaskade. Ladepunkte mit eigenem Tarif behalten ihn. Solar- und Batteriestrom versorgen zuerst das Haus. Leer: Tarif des übergeordneten Stromkreises oder der Anlage.",
+      "tariffLabel": "Netzbezugstarif",
       "template": "Stromkreis",
       "titleAdd": "Stromkreis hinzufügen",
       "titleEdit": "Stromkreis bearbeiten",
@@ -203,6 +206,7 @@
       "legacyWarning": "Neue Stromkreis-Konfiguration verfügbar! Entferne und speichere deine Konfiguration hier, um den neuen geführten Prozess zu verwenden. Anschließend ist ein Neustart erforderlich.",
       "meterDedicated": "Zähler",
       "meterGrid": "Netz",
+      "generation": "PV & Batterie",
       "moveHere": "Hierhin verschieben",
       "notAssigned": "Nicht zugeordnet",
       "selectAssign": "Stromkreis antippen, um {title} zuzuordnen.",
@@ -346,6 +350,7 @@
           "energy": "Erzeugt"
         }
       },
+      "usedBy": "Genutzt von",
       "vehicleLimitSoc": "Fahrzeuglimit",
       "yes": "Ja"
     },
@@ -527,6 +532,7 @@
         "heating": "Heizgerät hinzufügen"
       },
       "addMeter": "Zähler hinzufügen",
+      "addTariff": "Netzbezugstarif hinzufügen",
       "addTempSensor": "Temperatursensor hinzufügen",
       "advancedConfig": "Erweiterte Konfiguration",
       "cancel": "Abbrechen",
@@ -622,6 +628,9 @@
       "save": "Speichern",
       "solarShareReset": "Schwellwerte entfernen",
       "solarTitle": "PV-Überschussverhalten",
+      "tariffHelp": "Eigener Preis für den Netzbezug, z. B. Wärmepumpentarif in einer Zählerkaskade. Solar- und Batteriestrom versorgen zuerst das Haus. Leer: Tarif des Stromkreises oder der Anlage.",
+      "tariffInherited": "Ohne eigenen Tarif gilt {tariff} vom Stromkreis {circuit}.",
+      "tariffLabel": "Netzbezugstarif",
       "temperatureRangeHelp": "Anzeigebereich für den Temperaturbalken. Beeinflusst die Regelung nicht.",
       "temperatureRangeTitle": "Temperaturbereich",
       "tempSensorHelp": "Externer Sensor. Ersetzt die vom Gerät gemeldete Temperatur.",
@@ -755,6 +764,8 @@
     },
     "meter": {
       "cancel": "Abbrechen",
+      "circuitHelp": "Zählt zum Lastmanagement des Stromkreises und nutzt seinen Netzbezugstarif. Außerhalb des Stromkreises mit PV und Batterie versorgen Solar- und Batteriestrom zuerst die inneren Stromkreise.",
+      "circuitLabel": "Stromkreis",
       "convertToConsumer": {
         "confirm": "Wandelt diesen \"zusätzlichen Zähler\" in einen \"Verbraucher\" um.",
         "link": "In Verbraucher umwandeln"
@@ -1155,6 +1166,12 @@
         "titleEdit": "Netzbezugstarif bearbeiten"
       },
       "legacyWarning": "Neue Tarifkonfiguration verfügbar! Entferne die Konfiguration hier und speichere, um den neuen geführten Prozess zu nutzen.",
+      "loadpoint": {
+        "description": "Netzbezugstarif für einen Ladepunkt oder eine Heizung mit eigenem Zähler, z. B. ein Wärmepumpentarif. Mehrere Ladepunkte und Heizungen können ihn gemeinsam nutzen.",
+        "titleAdd": "Separaten Netzbezugstarif hinzufügen",
+        "titleEdit": "Separaten Netzbezugstarif bearbeiten",
+        "titleExample": "Wärmepumpe"
+      },
       "option": {
         "co2": "CO₂-Vorhersage hinzufügen",
         "feedIn": "Einspeisevergütung hinzufügen",
@@ -1188,6 +1205,7 @@
         "co2": "CO₂ Vorhersage",
         "feedIn": "Einspeisetarif",
         "grid": "Netzbezugspreis",
+        "loadpoint": "Separater Netzbezugspreis",
         "planner": "Planer",
         "solar": "PV",
         "temperature": "Temperaturvorhersage"

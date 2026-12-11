@@ -131,6 +131,15 @@ effectivePrice = gridPrice * (1 - greenShare) + feedInPrice * greenShare
 
 Types: `TariffUsageGrid`, `TariffUsageFeedIn`, `TariffUsageCo2`, `TariffUsagePlanner`, `TariffUsageSolar`
 
+### Loadpoint grid tariff
+
+A loadpoint can reference its own grid import tariff (`tariff`, e.g. a heat pump tariff). A circuit can reference one for its loadpoints (`tariff` on the circuit). The nearest wins: the loadpoint's own tariff, then the circuit chain up to the root, then the site grid tariff (`loadpointTariffRef`).
+
+- **Metering**: in a meter cascade the site grid meter is Z1 and the house with PV and battery sits behind Z2, the branch in front is billed as Z1 minus Z2. The circuit marked `generation` is level 0 and inherits no tariff from outside, each parent step outwards adds a level. Without a mark, own-tariff loadpoints are level 1. PV and battery serve home first, then level by level, each loadpoint pays its own price for its grid share. Consumer meters get a circuit through the site setting `consumerCircuits` (meter ref to circuit ref, applied live) and count in its load management with the measurement of the previous cycle, without phase currents as their power on one phase. They take the circuit tariff and level like a loadpoint (`loadpointLevel`), an outer one leaves the home power and joins its level.
+- **Accounting**: session cost and reference price, live price (`tariffPriceLoadpoints`: charge-power weighted, site grid price while nothing charges) and the energy page use it.
+- **Planning**: the own tariff replaces the site planner tariff for the loadpoint's planner, smart cost limit, flexibility and the battery lock on smart cost charging (`loadpointPlannerTariff`, `loadpointRates`), unless the site plans by CO2. A static own tariff disables the smart cost limit. The loadpoint publishes `smartCostAvailable`, `smartCostType` and `smartCostRates`, the UI uses them instead of the site's values. The optimizer itself plans with the site tariffs, its API has one grid price series for the whole site. Only bridging a gap between two of its plan slots (`optimizerPlanGap`) compares the loadpoint's own prices.
+- **Lifecycle**: the ref is part of the dynamic config and resolved on use, so it applies without restart (loadpoints are configured before tariffs). Unreferenced db tariffs are not loaded at startup, so the UI creates such tariffs only from the loadpoint or circuit dialog and deletes them again on cancel. Deleting the loadpoint or circuit, or changing or removing its tariff, deletes the old tariff unless something else uses it. Deleting a tariff clears loadpoint and circuit refs. A changed circuit tariff needs a restart like any circuit change.
+
 ### Smart Features
 - **Cheap-tariff override** — rate below threshold -> fast charge
 - **Smart feed-in** — feed-in rate above threshold -> prioritize export

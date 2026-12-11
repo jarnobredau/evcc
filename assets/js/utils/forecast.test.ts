@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
-import { expandForecast, findLowestSumSlotIndex, isStaticTariff } from "./forecast";
+import {
+  expandForecast,
+  findLowestSumSlotIndex,
+  isStaticTariff,
+  loadpointForecast,
+} from "./forecast";
 
 describe("expandForecast", () => {
   test("expands slots to milliseconds", () => {
@@ -29,6 +34,16 @@ describe("expandForecast", () => {
       feedin: undefined,
       temperature: undefined,
     });
+  });
+});
+
+describe("loadpointForecast", () => {
+  const site = expandForecast({ planner: [[1735689600, 1735693200, 0.35]] });
+
+  test("replaces the planner forecast with own rates", () => {
+    expect(loadpointForecast(site, [[1735689600, 1735693200, 0.23]])?.planner).toEqual([
+      { start: 1735689600000, end: 1735693200000, value: 0.23 },
+    ]);
   });
 });
 

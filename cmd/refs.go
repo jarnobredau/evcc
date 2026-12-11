@@ -168,6 +168,7 @@ func collectLoadpointRefs(named iter.Seq[config.Named]) error {
 			VehicleRef    string         `mapstructure:"vehicle"`    // Vehicle reference
 			MeterRef      string         `mapstructure:"meter"`      // Charge meter reference
 			TempSensorRef string         `mapstructure:"tempSensor"` // Temp sensor reference
+			TariffRef     string         `mapstructure:"tariff"`     // Grid tariff reference
 			Other         map[string]any `mapstructure:",remain"`
 		}
 
@@ -180,6 +181,9 @@ func collectLoadpointRefs(named iter.Seq[config.Named]) error {
 		references.vehicle = append(references.vehicle, refs.VehicleRef)
 		references.circuit = append(references.circuit, refs.CircuitRef)
 		references.tempsensor = append(references.tempsensor, refs.TempSensorRef)
+		if refs.TariffRef != "" {
+			references.tariff = append(references.tariff, refs.TariffRef)
+		}
 	}
 
 	return nil
@@ -188,8 +192,9 @@ func collectLoadpointRefs(named iter.Seq[config.Named]) error {
 func collectCircuitRefs(circuits iter.Seq[config.Named]) error {
 	for cc := range circuits {
 		var refs struct {
-			MeterRef string         `mapstructure:"meter"` // Circuit meter reference
-			Other    map[string]any `mapstructure:",remain"`
+			MeterRef  string         `mapstructure:"meter"`  // Circuit meter reference
+			TariffRef string         `mapstructure:"tariff"` // Grid tariff reference
+			Other     map[string]any `mapstructure:",remain"`
 		}
 
 		if err := util.DecodeOther(cc.Other, &refs); err != nil {
@@ -197,6 +202,9 @@ func collectCircuitRefs(circuits iter.Seq[config.Named]) error {
 		}
 
 		references.meter = append(references.meter, refs.MeterRef)
+		if refs.TariffRef != "" {
+			references.tariff = append(references.tariff, refs.TariffRef)
+		}
 	}
 
 	return nil

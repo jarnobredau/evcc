@@ -17,6 +17,8 @@ const createLoadpoint = (opts: any = {}) => {
     chargerIcon: "",
     vehicleSoc: 0,
     chargerFeatureHeating: false,
+    smartCostType: SMART_COST_TYPE.PRICE_FORECAST,
+    smartCostAvailable: true,
   };
   const result = { ...base, ...opts };
   (result as any).id = result.index + 1;
@@ -78,8 +80,6 @@ const baseArgs = {
       },
     },
   ],
-  smartCostType: SMART_COST_TYPE.PRICE_FORECAST,
-  smartCostAvailable: true,
   smartFeedInPriorityAvailable: false,
   tariffGrid: 0.144,
   tariffCo2: 252,

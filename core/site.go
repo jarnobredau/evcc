@@ -80,6 +80,10 @@ type Site struct {
 	consumerMeters []config.Device[api.Meter] // Consumer meters
 	curtailers     []config.Device[api.Curtailer]
 
+	// consumer meters in a circuit
+	consumerCircuits map[string]string // circuit ref by meter ref
+	consumerLoads    []consumerLoad    // last measured
+
 	// current HEMS dim decision, nil without HEMS statement
 	dimState *dimState
 
@@ -113,6 +117,8 @@ type Site struct {
 
 	collectors map[string]*metrics.Collector // keyed by meter ref
 	tariffSlot time.Time                     // last persisted tariff slot
+
+	missingTariffs sync.Map // loadpoint tariff refs reported as unavailable
 
 	// cached measurement state, guarded by RWMutex
 	siteState
@@ -234,12 +240,11 @@ func (site *Site) Boot(log *util.Logger, loadpoints []*Loadpoint, tariffs *tarif
 		})
 	}
 
-	tariff := site.GetTariff(api.TariffUsagePlanner)
-
 	// give loadpoints access to vehicles and database
 	for _, lp := range site.activeLoadpoints() {
 		lp.coordinator = coordinator.NewAdapter(lp, site.coordinator)
-		lp.planner = planner.New(lp.log, tariff)
+		lp.plannerTariff = &loadpointPlanner{site: site, lp: lp}
+		lp.planner = planner.New(lp.log, lp.plannerTariff)
 
 		if db.Instance != nil {
 			var err error
@@ -442,6 +447,10 @@ func (site *Site) restoreMetersAndTitle() {
 	}
 	if v, err := settings.String(keys.ConsumerMeters); err == nil && v != "" {
 		site.Meters.ConsumerMetersRef = append(site.Meters.ConsumerMetersRef, filterConfigurableMeter(strings.Split(v, ","))...)
+	}
+	var circuits map[string]string
+	if err := settings.Json(keys.ConsumerCircuits, &circuits); err == nil && len(circuits) > 0 {
+		site.consumerCircuits = circuits
 	}
 	if v, err := settings.String(keys.Curtailers); err == nil && v != "" {
 		site.CurtailersRef = append(site.CurtailersRef, filterConfigurableCurtailers(strings.Split(v, ","))...)
@@ -1019,6 +1028,7 @@ func (site *Site) updateConsumerMeters() {
 	}
 
 	mm := site.collectMeters("consumer", site.consumerMeters)
+	site.consumerLoads = site.consumerCircuitLoads(site.consumerMeters, mm)
 
 	site.addMeterEnergy(site.consumerMeters, mm)
 
@@ -1284,7 +1294,7 @@ func (site *Site) updateLoadpoints(rates api.Rates) float64 {
 		wg.Go(func() {
 			power := lp.UpdateChargePowerAndCurrents()
 			lp.updateChargeEnergy()
-			site.prioritizer.UpdateChargePowerFlexibility(lp, rates)
+			site.prioritizer.UpdateChargePowerFlexibility(lp, site.loadpointRates(lp, rates))
 
 			mu.Lock()
 			sum += power
@@ -1372,6 +1382,9 @@ func (site *Site) update(lp updater) {
 
 	// update loadpoints
 	totalChargePower := site.updateLoadpoints(consumption)
+	for _, lp := range site.activeLoadpoints() {
+		site.publishSmartCost(lp)
+	}
 
 	site.updateCircuits()
 	site.applyHemsLimits()
@@ -1459,17 +1472,18 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 	nonChargePower := homePower + max(0, -state.battery.Power)
 	greenShareHome := site.greenShare(0, homePower)
 	greenShareLoadpoints := site.greenShare(nonChargePower, nonChargePower+totalChargePower)
+	shares := site.loadpointGreenShares(nonChargePower)
 
 	// TODO
 	if lp != nil {
 		lp.Update(
-			site.loadpointSitePower(lp, res), state.battery.Power, consumption, feedin, res.batteryBuffered, res.batteryStart,
-			greenShareLoadpoints, site.effectivePrice(greenShareLoadpoints), site.effectiveCo2(greenShareLoadpoints),
+			site.loadpointSitePower(lp, res), state.battery.Power, site.loadpointRates(lp, consumption), feedin, res.batteryBuffered, res.batteryStart,
+			shares[lp], site.effectivePrice(site.loadpointGridTariff(lp), shares[lp]), site.effectiveCo2(shares[lp]),
 			site.dimState,
 		)
 	}
 
-	site.publishTariffs(greenShareHome, greenShareLoadpoints)
+	site.publishTariffs(greenShareHome, greenShareLoadpoints, shares)
 
 	if telemetry.Enabled() && totalChargePower > standbyPower {
 		go telemetry.UpdateChargeProgress(site.log, totalChargePower, greenShareLoadpoints, len(site.activeLoadpoints()))
@@ -1535,7 +1549,7 @@ func (site *Site) prepare() {
 	}
 
 	site.publishVehicles()
-	site.publishTariffs(0, 0)
+	site.publishTariffs(0, 0, nil)
 	vehicle.Publish = site.publishVehicles
 	vehicle.Owner = site.coordinator.Owner
 }
@@ -1614,6 +1628,7 @@ func (site *Site) Prepare(valueChan chan<- util.Param, pushChan chan<- messenger
 		}(id)
 
 		lp.Prepare(site, lpUIChan, lpPushChan, site.lpUpdateChan)
+		site.publishSmartCost(lp)
 	}
 }
 

@@ -11,8 +11,10 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"github.com/evcc-io/evcc/api"
 	"github.com/evcc-io/evcc/core/keys"
+	"github.com/evcc-io/evcc/core/types"
 	"github.com/evcc-io/evcc/hems/hems"
 	"github.com/evcc-io/evcc/util/config"
+	"github.com/evcc-io/evcc/util/grid"
 	"github.com/evcc-io/evcc/util/modbus"
 	"github.com/samber/lo"
 )
@@ -28,13 +30,61 @@ type circuitStruct struct {
 	MaxCurrent float64  `json:"maxCurrent,omitempty"`
 }
 
+// consumerLoad is a consumer meter assigned to a circuit
+type consumerLoad struct {
+	ref     string
+	circuit api.Circuit
+	power   float64
+	current float64
+}
+
+var _ api.CircuitLoad = consumerLoad{}
+
+func (c consumerLoad) GetCircuit() api.Circuit     { return c.circuit }
+func (c consumerLoad) GetChargePower() float64     { return c.power }
+func (c consumerLoad) GetMaxPhaseCurrent() float64 { return c.current }
+
+// GetTariffRef returns no own tariff, a consumer meter pays the tariff of its circuit
+func (c consumerLoad) GetTariffRef() string { return "" }
+
+// consumerCircuitLoads returns the measured consumer meters assigned to a circuit
+func (site *Site) consumerCircuitLoads(meters []config.Device[api.Meter], mm []types.Measurement) []consumerLoad {
+	circuits := site.GetConsumerCircuits()
+
+	var res []consumerLoad
+	for i, m := range mm {
+		dev, err := config.Circuits().ByName(circuits[m.Name])
+		if err != nil || dev.Instance() == nil {
+			continue
+		}
+		power := max(0, m.Power)
+		res = append(res, consumerLoad{
+			ref:     m.Name,
+			circuit: dev.Instance(),
+			power:   power,
+			current: consumerCurrent(meters[i].Instance(), power),
+		})
+	}
+	return res
+}
+
+// consumerCurrent returns the highest phase current, else the power on one phase to never count too little
+func consumerCurrent(meter api.Meter, power float64) float64 {
+	if pc, ok := api.Cap[api.PhaseCurrents](meter); ok {
+		if i1, i2, i3, err := pc.Currents(); err == nil {
+			return max(math.Abs(i1), math.Abs(i2), math.Abs(i3))
+		}
+	}
+	return grid.PowerToCurrent(power, 1)
+}
+
 // updateCircuits updates all circuits' power and currents
 func (site *Site) updateCircuits() {
 	if site.circuit == nil {
 		return
 	}
 
-	if err := site.circuit.Update(site.loadpointsAsCircuitDevices()); err != nil {
+	if err := site.circuit.Update(site.circuitLoads()); err != nil {
 		site.log.ERROR.Println(err)
 	}
 

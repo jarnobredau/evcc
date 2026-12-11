@@ -798,6 +798,7 @@ func TestOptimizerPlanGap(t *testing.T) {
 				maxCurrent: maxA,
 				vehicleSoc: 50,
 			}
+			lp.plannerTariff = tf
 
 			// plan far enough away not to be deadline critical
 			planTime := now.Add(4 * time.Hour)

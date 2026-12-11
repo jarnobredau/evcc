@@ -48,6 +48,8 @@ type API interface {
 	SetExtMeterRefs([]string)
 	GetConsumerMeterRefs() []string
 	SetConsumerMeterRefs([]string)
+	GetConsumerCircuits() map[string]string
+	SetConsumerCircuits(map[string]string)
 
 	// circuits
 	GetCircuit() api.Circuit

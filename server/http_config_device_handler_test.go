@@ -1,14 +1,17 @@
 package server
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/evcc-io/evcc/api"
 	"github.com/evcc-io/evcc/core/site"
 	"github.com/evcc-io/evcc/db"
+	"github.com/evcc-io/evcc/util/auth"
 	"github.com/evcc-io/evcc/util/config"
 	"github.com/evcc-io/evcc/util/templates"
 	"github.com/gorilla/mux"
@@ -19,6 +22,7 @@ import (
 type deleteCircuitTestSite struct {
 	site.API
 	gridMeterRef string
+	circuits     map[string]string
 }
 
 func (s deleteCircuitTestSite) GetGridMeterRef() string {
@@ -31,11 +35,21 @@ func (s deleteCircuitTestSite) GetAuxMeterRefs() []string      { return nil }
 func (s deleteCircuitTestSite) GetExtMeterRefs() []string      { return nil }
 func (s deleteCircuitTestSite) GetConsumerMeterRefs() []string { return nil }
 
+func (s deleteCircuitTestSite) GetConsumerCircuits() map[string]string { return maps.Clone(s.circuits) }
+
+func (s deleteCircuitTestSite) SetConsumerCircuits(c map[string]string) {
+	clear(s.circuits)
+	maps.Copy(s.circuits, c)
+}
+
+// deleting a circuit deletes its dedicated meter and its tariff, replacing the tariff deletes the old one
 func TestDeleteCircuitMeter(t *testing.T) {
 	tests := []struct {
 		name         string
 		gridMeterRef bool
 		wantMeter    bool
+		update       bool // update the circuit instead of deleting it
+		keepTariff   bool // the update keeps the tariff
 	}{
 		{
 			name:      "dedicated meter",
@@ -46,6 +60,8 @@ func TestDeleteCircuitMeter(t *testing.T) {
 			gridMeterRef: true,
 			wantMeter:    true,
 		},
+		{name: "tariff replaced", update: true, wantMeter: true},
+		{name: "tariff kept", update: true, keepTariff: true, wantMeter: true},
 	}
 
 	for _, tt := range tests {
@@ -58,9 +74,16 @@ func TestDeleteCircuitMeter(t *testing.T) {
 			var meterInstance api.Meter
 			require.NoError(t, config.Meters().Add(config.NewConfigurableDevice(&meterConfig, meterInstance)))
 
+			tariffConfig, err := config.AddConfig(templates.Tariff, map[string]any{"type": "fixed"})
+			require.NoError(t, err)
+			require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&tariffConfig, nil)))
+			tariffRef := config.NameForID(tariffConfig.ID)
+
 			circuitConfig, err := config.AddConfig(templates.Circuit, map[string]any{
-				"meter": config.NameForID(meterConfig.ID),
-			})
+				"template": "static",
+				"meter":    config.NameForID(meterConfig.ID),
+				"tariff":   tariffRef,
+			}, config.WithProperties(config.Properties{Type: "template"}))
 			require.NoError(t, err)
 			var circuitInstance api.Circuit
 			require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice(&circuitConfig, circuitInstance)))
@@ -70,15 +93,24 @@ func TestDeleteCircuitMeter(t *testing.T) {
 				gridMeterRef = config.NameForID(meterConfig.ID)
 			}
 			testSite := deleteCircuitTestSite{gridMeterRef: gridMeterRef}
-			req := httptest.NewRequest(http.MethodDelete, "/", nil)
+			handler, req := deleteDeviceHandler(testSite), httptest.NewRequest(http.MethodDelete, "/", nil)
+			if tt.update {
+				body := `{"template":"static","tariff":"db:999"}`
+				if tt.keepTariff {
+					body = `{"template":"static","tariff":"` + tariffRef + `"}`
+				}
+				handler, req = updateDeviceHandler(testSite, fakeAuth{mode: auth.Disabled}), httptest.NewRequest(http.MethodPut, "/", strings.NewReader(body))
+			}
 			req = mux.SetURLVars(req, map[string]string{"class": "circuit", "id": strconv.Itoa(circuitConfig.ID)})
 			rec := httptest.NewRecorder()
 
-			deleteDeviceHandler(testSite)(rec, req)
+			handler(rec, req)
 
-			assert.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			_, err = config.Circuits().ByName(config.NameForID(circuitConfig.ID))
-			assert.Error(t, err)
+			assert.Equal(t, tt.update, err == nil)
+			_, err = config.Tariffs().ByName(tariffRef)
+			assert.Equal(t, tt.keepTariff, err == nil)
 			_, err = config.Meters().ByName(config.NameForID(meterConfig.ID))
 			if tt.wantMeter {
 				assert.NoError(t, err)
@@ -87,6 +119,16 @@ func TestDeleteCircuitMeter(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCleanupConsumerCircuits(t *testing.T) {
+	site := deleteCircuitTestSite{circuits: map[string]string{"db:1": "db:5", "db:2": "db:6", "db:3": "db:5"}}
+
+	cleanupConsumerCircuits(site, "db:5")
+	assert.Equal(t, map[string]string{"db:2": "db:6"}, site.circuits, "deleted circuit")
+
+	cleanupConsumerCircuits(site, "db:2")
+	assert.Empty(t, site.circuits, "deleted meter")
 }
 
 func TestDeviceConfigMapCustomYamlRedacted(t *testing.T) {

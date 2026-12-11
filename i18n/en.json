@@ -169,6 +169,7 @@
       }
     },
     "circuit": {
+      "addTariff": "Add grid import tariff",
       "addMeter": "Add dedicated energy meter",
       "meterSelectionLabel": "Meter Selection",
       "meterNone": "No meter",
@@ -188,7 +189,9 @@
       "meterLabelAdd": "Add Circuit Meter",
       "meterLabelEdit": "Edit Circuit Meter",
       "deleteChildrenFirst": "To delete this circuit, first delete its child circuits.",
-      "meterLabel": "Energy meter"
+      "meterLabel": "Energy meter",
+      "tariffHelp": "Own price for the grid import of the loadpoints in this circuit, e.g. a heat pump tariff in a meter cascade. Loadpoints with their own tariff keep it. Solar and battery supply the house first. Empty: tariff of the parent circuit or the site.",
+      "tariffLabel": "Grid import tariff"
     },
     "circuits": {
       "addSubCircuit": "Add sub-circuit",
@@ -208,6 +211,7 @@
       "title": "Load Management",
       "meterDedicated": "Meter",
       "meterGrid": "Grid",
+      "generation": "Solar & battery",
       "usableMeters": "Usable meter references"
     },
     "consumer": {
@@ -346,6 +350,7 @@
           "energy": "Produced"
         }
       },
+      "usedBy": "Used by",
       "vehicleLimitSoc": "Vehicle limit",
       "yes": "yes"
     },
@@ -527,6 +532,7 @@
         "heating": "Add heating device"
       },
       "addMeter": "Add meter",
+      "addTariff": "Add grid import tariff",
       "addTempSensor": "Add temperature sensor",
       "advancedConfig": "Advanced configuration",
       "cancel": "Cancel",
@@ -622,6 +628,9 @@
       "save": "Save",
       "solarShareReset": "Remove thresholds",
       "solarTitle": "Solar surplus behaviour",
+      "tariffHelp": "Own price for grid import, e.g. a heat pump tariff in a meter cascade. Solar and battery supply the house first. Empty: tariff of the circuit or the site.",
+      "tariffInherited": "Without an own tariff, {tariff} from circuit {circuit} applies.",
+      "tariffLabel": "Grid import tariff",
       "temperatureRangeHelp": "Display range for the temperature bar. Does not affect control.",
       "temperatureRangeTitle": "Temperature range",
       "tempSensorHelp": "External sensor. Replaces the temperature reported by the device.",
@@ -755,6 +764,8 @@
     },
     "meter": {
       "cancel": "Cancel",
+      "circuitHelp": "Counts towards the load management of the circuit and uses its grid import tariff. Outside the circuit with solar and battery, both supply the inner circuits first.",
+      "circuitLabel": "Circuit",
       "convertToConsumer": {
         "confirm": "Converts this \"additional meter\" to a \"consumer\".",
         "link": "Convert to consumer"
@@ -1155,6 +1166,12 @@
         "titleEdit": "Edit Grid Import Tariff"
       },
       "legacyWarning": "New tariff configuration available! Remove and save your tariffs here to use the new guided process.",
+      "loadpoint": {
+        "description": "Grid import tariff for a charging point or heater with its own meter, e.g. a heat pump tariff. Several charging points and heaters can share it.",
+        "titleAdd": "Add Separate Grid Import Tariff",
+        "titleEdit": "Edit Separate Grid Import Tariff",
+        "titleExample": "Heat pump"
+      },
       "option": {
         "co2": "Add CO₂ forecast",
         "feedIn": "Add grid export tariff",
@@ -1188,6 +1205,7 @@
         "co2": "CO₂ Intensity",
         "feedIn": "Grid Export Price",
         "grid": "Grid Import Price",
+        "loadpoint": "Separate Grid Import Price",
         "planner": "Planner",
         "solar": "Solar",
         "temperature": "Temperature Forecast"

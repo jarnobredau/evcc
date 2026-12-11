@@ -152,6 +152,39 @@
 							/>
 						</FormRow>
 
+						<FormRow
+							id="loadpointParamTariff"
+							:label="$t('config.loadpoint.tariffLabel')"
+							:help="$t('config.loadpoint.tariffHelp')"
+							optional
+						>
+							<PropertyField
+								v-if="hasTariffChoice"
+								id="loadpointParamTariff"
+								v-model="values.tariff"
+								type="Choice"
+								class="w-100"
+								:choice="tariffOptions"
+							/>
+							<button
+								v-if="!values.tariff"
+								type="button"
+								class="d-flex btn btn-sm btn-outline-secondary border-0 align-items-center gap-2 evcc-gray"
+								:class="{ 'mt-2': hasTariffChoice }"
+								tabindex="0"
+								@click="addTariff"
+							>
+								<shopicon-regular-plus
+									size="s"
+									class="flex-shrink-0"
+								></shopicon-regular-plus>
+								{{ $t("config.loadpoint.addTariff") }}
+							</button>
+							<template v-if="inheritedTariff" #footer>
+								<div class="form-text evcc-gray">{{ inheritedTariff }}</div>
+							</template>
+						</FormRow>
+
 						<h6>{{ $t("config.loadpoint.solarTitle") }}</h6>
 
 						<FormRow
@@ -619,12 +652,13 @@ import GenericModal from "../Helper/GenericModal.vue";
 import chargeModeLabelKey from "@/utils/chargeModeLabel";
 import deepClone from "@/utils/deepClone";
 import sleep from "@/utils/sleep";
+import { circuitOptions, circuitTitle } from "@/utils/circuits";
 import formatter, { POWER_UNIT } from "@/mixins/formatter";
 import DeviceRefBox from "./DeviceRefBox.vue";
 import NewDeviceButton from "./NewDeviceButton.vue";
 import InvalidReferenceAlert from "./InvalidReferenceAlert.vue";
 import CreateFlowStatus from "./CreateFlowStatus.vue";
-import { handleError, customChargerName, createDeviceUtils } from "./DeviceModal";
+import { handleError, customChargerName, createDeviceUtils, discardTariffs } from "./DeviceModal";
 import { getModal, openModal, replaceModal, closeModal } from "@/configModal";
 import {
 	CHARGE_MODE,
@@ -672,6 +706,7 @@ const defaultValues = {
 	circuit: "",
 	meter: "",
 	tempSensor: "",
+	tariff: "",
 } as ConfigLoadpoint;
 
 export default {
@@ -703,6 +738,10 @@ export default {
 		voltage: Number,
 		gridConnection: String as PropType<GRID_CONNECTION>,
 		temperatureTariffConfigured: Boolean,
+		tariffOptions: {
+			type: Array as PropType<{ key: string; name: string }[]>,
+			default: () => [],
+		},
 	},
 	emits: ["changed", "dismissed", "disable"],
 	data() {
@@ -715,6 +754,8 @@ export default {
 			autoCreate: false,
 			autoCreateInProgress: false,
 			tab: "solar",
+			// tariffs created in this dialog, removed again unless saved as the loadpoint's tariff
+			createdTariffs: [] as string[],
 		};
 	},
 	computed: {
@@ -945,6 +986,28 @@ export default {
 				{ value: 3, name: this.$t("config.loadpoint.phases3p") },
 			];
 		},
+		hasTariffChoice(): boolean {
+			return this.tariffOptions.length > 0 || !!this.values.tariff;
+		},
+		inheritedTariff(): string {
+			if (this.values.tariff) return "";
+			let circuit = this.circuits.find((c) => c.name === this.values.circuit);
+			// bounded by the number of circuits, a parent cycle must not hang the dialog
+			for (let i = 0; circuit && i < this.circuits.length; i++) {
+				const ref = circuit.config?.tariff;
+				if (ref) {
+					const tariff = this.tariffOptions.find((t) => t.key === ref)?.name || ref;
+					return this.$t("config.loadpoint.tariffInherited", {
+						tariff,
+						circuit: circuitTitle(circuit),
+					});
+				}
+				if (String(circuit.config?.generation) === "true") return "";
+				const parent = circuit.config?.parent;
+				circuit = this.circuits.find((c) => c.name === parent);
+			}
+			return "";
+		},
 		defaultModeOptions(): { key: CHARGE_MODE; name: string }[] {
 			// empty option is provided by PropertyField placeholder
 			return [OFF, SMART, NOW].map((key) => ({
@@ -962,11 +1025,7 @@ export default {
 			return circuit && !this.circuitOptions.some((c) => c.key === circuit);
 		},
 		circuitOptions() {
-			// empty option is provided by PropertyField placeholder
-			return this.circuits.map((c) => ({
-				key: c.name,
-				name: c.deviceTitle || c.config?.title || c.name,
-			}));
+			return circuitOptions(this.circuits);
 		},
 		invalidVehicle() {
 			const { vehicle } = this.values;
@@ -1017,6 +1076,13 @@ export default {
 			this.updatePhases();
 		},
 	},
+	mounted() {
+		window.addEventListener("pagehide", this.discardCreatedTariffs);
+	},
+	beforeUnmount() {
+		window.removeEventListener("pagehide", this.discardCreatedTariffs);
+		this.discardCreatedTariffs();
+	},
 	methods: {
 		resetThresholds() {
 			this.values.thresholds.enable.threshold = 0;
@@ -1027,6 +1093,7 @@ export default {
 			this.autoCreate = false;
 			this.autoCreateInProgress = false;
 			this.thresholdsExpanded = false;
+			this.createdTariffs = [];
 			this.updatePhases();
 			this.rebaseline();
 		},
@@ -1054,6 +1121,7 @@ export default {
 			try {
 				const values = deepClone(this.values);
 				await api.put(`config/loadpoints/${this.id}`, values);
+				await this.removeCreatedTariffs(values.tariff);
 				this.emitChanged("updated");
 			} catch (e) {
 				handleError(e, "update failed");
@@ -1063,6 +1131,7 @@ export default {
 		async remove() {
 			try {
 				await api.delete(`config/loadpoints/${this.id}`);
+				await this.removeCreatedTariffs();
 				this.emitChanged("removed");
 			} catch (e) {
 				console.error(e);
@@ -1083,6 +1152,7 @@ export default {
 					await sleep(50);
 				}
 				const res = await api.post("config/loadpoints", this.values);
+				await this.removeCreatedTariffs(this.values.tariff);
 				this.$emit("changed", { action: "added" });
 				// edit mode of the newly loadpoint
 				replaceModal("loadpoint", {
@@ -1107,6 +1177,9 @@ export default {
 			this.isModalVisible = false;
 		},
 		async onDismiss() {
+			const tariffsRemoved = this.createdTariffs.length > 0;
+			this.revertCreatedTariff();
+			await this.removeCreatedTariffs();
 			// closeModal already cleared the route id, so check values.id, not isNew
 			if (!this.values.id && !this.autoCreate) {
 				await this.cleanupDevice("charger", this.values.charger, this.chargers);
@@ -1116,13 +1189,16 @@ export default {
 				this.reset();
 				return;
 			}
+			if (tariffsRemoved) this.$emit("dismissed");
 			// keep values so reopening the same loadpoint stays populated
 			this.autoCreate = false;
 			this.autoCreateInProgress = false;
 		},
 		async cleanupDevice(type: DeviceType, name: string, list: { name: string; id: number }[]) {
 			const id = list.find((d) => d.name === name)?.id;
-			if (id === undefined) return;
+			if (id !== undefined) await this.removeDevice(type, id);
+		},
+		async removeDevice(type: DeviceType, id: number) {
 			try {
 				await createDeviceUtils(type).remove(id);
 			} catch (e) {
@@ -1147,6 +1223,31 @@ export default {
 		},
 		addTemperatureTariff() {
 			openModal("tariff", { type: "temperature" });
+		},
+		async addTariff() {
+			const result = await openModal("tariff", { type: "loadpoint" });
+			if (result.action === "added" && result.name) {
+				this.createdTariffs.push(result.name);
+				this.values.tariff = result.name;
+			}
+		},
+		// loadpoint tariffs only load while referenced, an unsaved one would linger invisibly
+		async removeCreatedTariffs(keep?: string) {
+			const names = this.createdTariffs.filter((name) => name !== keep);
+			this.createdTariffs = [];
+			for (const name of names) {
+				await this.removeDevice("tariff", parseInt(name.slice(3)));
+			}
+		},
+		revertCreatedTariff() {
+			if (this.createdTariffs.includes(this.values.tariff || "")) {
+				this.values.tariff = JSON.parse(this.baseline).tariff || "";
+			}
+		},
+		// leaving the page or closing the tab never dismisses the dialog
+		discardCreatedTariffs() {
+			this.revertCreatedTariff();
+			discardTariffs(this.createdTariffs.splice(0));
 		},
 		async editMeter() {
 			const meter = this.meters.find((m) => m.name === this.values.meter);
