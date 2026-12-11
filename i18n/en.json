@@ -211,6 +211,7 @@
       "title": "Load Management",
       "meterDedicated": "Meter",
       "meterGrid": "Grid",
+      "generation": "Solar & battery",
       "usableMeters": "Usable meter references"
     },
     "consumer": {

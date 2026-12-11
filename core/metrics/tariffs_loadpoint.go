@@ -7,16 +7,18 @@ import (
 
 	"github.com/evcc-io/evcc/db"
 	"github.com/evcc-io/evcc/tariff"
+	"github.com/samber/lo"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// loadpointTariff is a loadpoint's own grid price in a 15min slot. Without a
-// row the loadpoint's grid energy is priced at the slot's site grid price.
+// loadpointTariff is a loadpoint's own grid price and meter level in a 15min slot. Without a
+// row the loadpoint sits in the house branch and pays the slot's site grid price.
 type loadpointTariff struct {
-	Timestamp int64   `gorm:"column:ts;primaryKey;autoIncrement:false"`
-	Meter     int     `gorm:"column:meter;primaryKey;autoIncrement:false"`
-	Grid      float64 `gorm:"column:grid"`
+	Timestamp int64    `gorm:"column:ts;primaryKey;autoIncrement:false"`
+	Meter     int      `gorm:"column:meter;primaryKey;autoIncrement:false"`
+	Grid      *float64 `gorm:"column:grid"`
+	Level     *int     `gorm:"column:level"` // nil for rows from before levels were stored
 }
 
 func (loadpointTariff) TableName() string {
@@ -29,30 +31,39 @@ func init() {
 	})
 }
 
-// PersistGridTariff stores the loadpoint's own grid price at the given 15min boundary
-func (c *Collector) PersistGridTariff(ts time.Time, price float64) error {
+// PersistGridTariff stores the loadpoint's own grid price, nil for the site price, and its meter
+// level at the given 15min boundary. Level 0 is the circuit with PV and battery.
+func (c *Collector) PersistGridTariff(ts time.Time, price *float64, level int) error {
 	return writeDays(ts, ts.Add(tariff.SlotDuration), func(tx *gorm.DB) error {
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&loadpointTariff{
 			Timestamp: ts.Unix(),
 			Meter:     c.entity.Id,
 			Grid:      price,
+			Level:     &level,
 		}).Error
 	})
 }
 
-// loadpointPrices returns the loadpoints' own grid prices in [from,to) by slot and entity
-func loadpointPrices(from, to time.Time) (map[int64]map[int]float64, error) {
+// lpSlot is a loadpoint's own grid price and meter level in a slot
+type lpSlot struct {
+	grid  *float64 // nil for the site grid price
+	level int      // circuit steps outside the circuit with PV and battery
+}
+
+// loadpointSlots returns the loadpoints' own grid prices and levels in [from,to) by slot and entity
+func loadpointSlots(from, to time.Time) (map[int64]map[int]lpSlot, error) {
 	var rows []loadpointTariff
 	if err := db.Instance.Where("ts >= ? AND ts < ?", from.Unix(), to.Unix()).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 
-	res := make(map[int64]map[int]float64)
+	res := make(map[int64]map[int]lpSlot)
 	for _, r := range rows {
 		if res[r.Timestamp] == nil {
-			res[r.Timestamp] = make(map[int]float64)
+			res[r.Timestamp] = make(map[int]lpSlot)
 		}
-		res[r.Timestamp][r.Meter] = r.Grid
+		// older rows only exist for own prices, which sat in front of the house meter
+		res[r.Timestamp][r.Meter] = lpSlot{grid: r.Grid, level: lo.FromPtrOr(r.Level, 1)}
 	}
 
 	return res, nil
@@ -62,7 +73,7 @@ func loadpointPrices(from, to time.Time) (map[int64]map[int]float64, error) {
 // grid price where loadpoints have their own price. Nil without such prices.
 func gridCostDeltas(from, to time.Time) (map[int64]float64, error) {
 	var count int64
-	if err := db.Instance.Model(new(loadpointTariff)).Where("ts >= ? AND ts < ?", from.Unix(), to.Unix()).Limit(1).Count(&count).Error; err != nil || count == 0 {
+	if err := db.Instance.Model(new(loadpointTariff)).Where("ts >= ? AND ts < ? AND grid IS NOT NULL", from.Unix(), to.Unix()).Limit(1).Count(&count).Error; err != nil || count == 0 {
 		return nil, err
 	}
 

@@ -206,6 +206,7 @@
       "legacyWarning": "Neue Stromkreis-Konfiguration verfügbar! Entferne und speichere deine Konfiguration hier, um den neuen geführten Prozess zu verwenden. Anschließend ist ein Neustart erforderlich.",
       "meterDedicated": "Zähler",
       "meterGrid": "Netz",
+      "generation": "PV & Batterie",
       "moveHere": "Hierhin verschieben",
       "notAssigned": "Nicht zugeordnet",
       "selectAssign": "Stromkreis antippen, um {title} zuzuordnen.",
