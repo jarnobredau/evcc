@@ -561,7 +561,7 @@
 				<MeterModal
 					:is-sponsor="isSponsor"
 					:circuits="circuits"
-					:consumer-circuits="site.consumerCircuits ?? {}"
+					:consumer-circuits="site.consumerCircuits"
 					@changed="meterChanged"
 					@disable="({ id, disable }) => handleDisable('meter', id, disable)"
 				/>
@@ -1733,8 +1733,13 @@ export default defineComponent({
 				}
 			}
 
-			if (result.type === "consumer" && result.name && result.action !== "removed") {
-				await this.saveConsumerCircuit(result.name, result.circuit ?? "");
+			const meter = result.name ?? "";
+			const circuit = result.circuit ?? "";
+			const changed = (this.site.consumerCircuits?.[meter] ?? "") !== circuit;
+			if (result.type === "consumer" && meter && result.action !== "removed" && changed) {
+				const consumerCircuits = { ...this.site.consumerCircuits, [meter]: circuit };
+				await api.put("/config/site", { consumerCircuits });
+				this.site.consumerCircuits = consumerCircuits;
 			}
 
 			// Converted: move ext meter to consumer (history is reconciled on restart)
@@ -1758,12 +1763,6 @@ export default defineComponent({
 			await this.loadDirty();
 			this.updateValues();
 		},
-		async saveConsumerCircuit(meter: string, circuit: string) {
-			if ((this.site.consumerCircuits?.[meter] ?? "") === circuit) return;
-			const consumerCircuits = { ...this.site.consumerCircuits, [meter]: circuit };
-			await api.put("/config/site", { consumerCircuits });
-			this.site.consumerCircuits = consumerCircuits;
-		},
 		async chargerChanged() {
 			await this.loadChargers();
 			await this.loadDirty();
@@ -1775,7 +1774,6 @@ export default defineComponent({
 		},
 		async loadpointChanged() {
 			await this.loadLoadpoints();
-			// own tariffs are created and removed along with the loadpoint
 			await this.loadTariffs();
 			this.loadDirty();
 		},
@@ -1796,7 +1794,6 @@ export default defineComponent({
 			this.loadDirty();
 		},
 		async tariffChanged(result: ModalResult) {
-			// loadpoint tariffs are referenced by the loadpoint, not by the site
 			if (result.action === "added" && result.type !== "loadpoint") {
 				const usage = result.type as Exclude<TariffType, "loadpoint">;
 				const name = result.name!;
@@ -1809,7 +1806,6 @@ export default defineComponent({
 			}
 			if (result.action === "removed") {
 				await this.loadTariffRefs();
-				// deleting a tariff clears loadpoint references
 				await this.loadLoadpoints();
 			}
 			await this.loadTariffs();
@@ -1846,6 +1842,7 @@ export default defineComponent({
 		},
 		async circuitChanged() {
 			this.loadCircuits();
+			this.loadSite();
 			this.loadTariffs();
 			this.loadDirty();
 		},

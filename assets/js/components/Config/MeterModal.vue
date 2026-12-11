@@ -267,9 +267,6 @@ export default defineComponent({
 		isNew(): boolean {
 			return this.id === undefined;
 		},
-		meterName(): string | undefined {
-			return this.id === undefined ? undefined : `db:${this.id}`;
-		},
 		showCircuit(): boolean {
 			return this.selectedType === "consumer" && this.circuits.length > 0;
 		},
@@ -296,7 +293,7 @@ export default defineComponent({
 			if (this.selectedType === "ext" && values.usage) {
 				this.extMeterUsage = values.usage;
 			}
-			this.circuit = (this.meterName && this.consumerCircuits[this.meterName]) || "";
+			this.circuit = this.consumerCircuits[`db:${this.id}`] ?? "";
 		},
 		selectType(type: string) {
 			replaceModal("meter", { id: this.id, type: type as MeterType });
@@ -358,7 +355,7 @@ export default defineComponent({
 		},
 		async emitChanged(action: "added" | "updated" | "removed", name?: string) {
 			const type = this.selectedType;
-			const result = { action, name: name ?? this.meterName, type, circuit: this.circuit };
+			const result = { action, name: name ?? `db:${this.id}`, type, circuit: this.circuit };
 			this.$emit("changed", result);
 		},
 		async convertToConsumer() {

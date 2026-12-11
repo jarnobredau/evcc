@@ -115,9 +115,6 @@ func (site *Site) loadpointGridTariff(lp loadpoint.API) api.Tariff {
 // lookupTariff resolves a tariff reference, nil if unset or not available.
 // Loadpoints are configured before tariffs, hence references are resolved on use.
 func lookupTariff(ref string) api.Tariff {
-	if ref == "" {
-		return nil
-	}
 	if dev, err := config.Tariffs().ByName(ref); err == nil && dev.Instance() != nil {
 		return dev.Instance()
 	}
@@ -151,7 +148,6 @@ func loadpointTariffRef(lp tariffLoad) string {
 }
 
 // ownGridTariff returns the grid tariff of the load or its circuit, nil if none is set or available.
-// Loads are loadpoints and consumer meters in a circuit.
 func (site *Site) ownGridTariff(lp tariffLoad) api.Tariff {
 	ref := loadpointTariffRef(lp)
 	if ref == "" {
@@ -250,10 +246,8 @@ func siteGenerationCircuit() api.Circuit {
 	return lo.FirstOrEmpty(circuit.GenerationCircuits())
 }
 
-// meterLevel returns the meter level of a device in circuit c: 0 inside the circuit with PV and battery,
-// else the number of parent steps from there to the nearest circuit containing c. Devices outside the
-// circuit tree sit at its root. Without a marked circuit, devices with an own grid tariff are taken to
-// sit in front of the house meter.
+// meterLevel counts the parent steps from gen, the circuit with PV and battery, to the nearest one containing c,
+// the root for devices outside the tree. Without gen, an own grid tariff puts the device in front of the house meter.
 func meterLevel(gen, c api.Circuit, ownTariff bool) int {
 	if gen == nil {
 		return lo.Ternary(ownTariff, 1, 0)
@@ -304,11 +298,7 @@ func (site *Site) loadpointGreenShares(nonChargePower float64) map[loadpoint.API
 		from += power[level]
 	}
 
-	res := make(map[loadpoint.API]float64, len(levels))
-	for lp, level := range levels {
-		res[lp] = shares[level]
-	}
-	return res
+	return lo.MapValues(levels, func(level int, _ loadpoint.API) float64 { return shares[level] })
 }
 
 // loadpointsPrice returns the current effective price of the charging loadpoints, weighted by their

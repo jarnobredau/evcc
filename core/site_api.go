@@ -169,7 +169,7 @@ func (site *Site) SetAuxMeterRefs(ref []string) {
 func (site *Site) GetConsumerCircuits() map[string]string {
 	site.RLock()
 	defer site.RUnlock()
-	return maps.Clone(site.Meters.ConsumerCircuits)
+	return maps.Clone(site.consumerCircuits)
 }
 
 // SetConsumerCircuits sets the circuits of the consumer meters by meter ref
@@ -177,7 +177,7 @@ func (site *Site) SetConsumerCircuits(circuits map[string]string) {
 	site.Lock()
 	defer site.Unlock()
 
-	site.Meters.ConsumerCircuits = circuits
+	site.consumerCircuits = circuits
 	if err := settings.SetJson(keys.ConsumerCircuits, circuits); err != nil {
 		site.log.ERROR.Printf("consumer circuits: %v", err)
 	}
@@ -285,11 +285,10 @@ func (site *Site) activeLoadpoints() []*Loadpoint {
 
 // circuitLoads returns the loadpoints and consumer meters as circuit devices
 func (site *Site) circuitLoads() []api.CircuitLoad {
-	res := lo.Map(site.activeLoadpoints(), func(lp *Loadpoint, _ int) api.CircuitLoad { return lp })
-	for _, c := range site.consumerLoads {
-		res = append(res, c)
-	}
-	return res
+	return append(
+		lo.Map(site.activeLoadpoints(), func(lp *Loadpoint, _ int) api.CircuitLoad { return lp }),
+		lo.Map(site.consumerLoads, func(c consumerLoad, _ int) api.CircuitLoad { return c })...,
+	)
 }
 
 // Vehicles returns the site vehicles

@@ -198,11 +198,10 @@ export default {
 			return parts.join(" · ");
 		},
 		detailsLabel(): string {
-			const generation =
-				String(this.circuitsTree?.config.generation) === "true"
-					? this.$t("config.circuits.generation")
-					: "";
-			return [this.meterLabel, generation].filter(Boolean).join(" · ");
+			const generation = String(this.circuitsTree?.config.generation) === "true";
+			return [this.meterLabel, generation && this.$t("config.circuits.generation")]
+				.filter(Boolean)
+				.join(" · ");
 		},
 		meterLabel(): string {
 			if (!this.circuitsTree) return "";

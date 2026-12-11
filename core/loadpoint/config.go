@@ -31,7 +31,7 @@ type DynamicConfig struct {
 	SmartFeedInPriorityLimit *float64  `json:"smartFeedInPriorityLimit"`
 	SolarShare               float64   `json:"solarShare"`
 	DemandPredictor          string    `json:"demandPredictor,omitempty"`
-	Tariff                   string    `json:"tariff,omitempty"` // resolved on use, applies without restart
+	Tariff                   string    `json:"tariff,omitempty"`
 	PlanEnergy               float64   `json:"planEnergy"`
 	PlanTime                 time.Time `json:"planTime"`
 	PlanPrecondition_        int64     `json:"planPrecondition" mapstructure:"planPrecondition"` // TODO deprecated, keep for compatibility

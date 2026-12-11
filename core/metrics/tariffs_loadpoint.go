@@ -7,6 +7,7 @@ import (
 
 	"github.com/evcc-io/evcc/db"
 	"github.com/evcc-io/evcc/tariff"
+	"github.com/samber/lo"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -61,15 +62,8 @@ func loadpointSlots(from, to time.Time) (map[int64]map[int]lpSlot, error) {
 		if res[r.Timestamp] == nil {
 			res[r.Timestamp] = make(map[int]lpSlot)
 		}
-		ls := lpSlot{grid: r.Grid}
-		switch {
-		case r.Level != nil:
-			ls.level = *r.Level
-		case r.Grid != nil:
-			// older rows only exist for own prices, which sat in front of the house meter
-			ls.level = 1
-		}
-		res[r.Timestamp][r.Meter] = ls
+		// older rows only exist for own prices, which sat in front of the house meter
+		res[r.Timestamp][r.Meter] = lpSlot{grid: r.Grid, level: lo.FromPtrOr(r.Level, 1)}
 	}
 
 	return res, nil
@@ -83,19 +77,12 @@ func gridCostDeltas(from, to time.Time) (map[int64]float64, error) {
 		return nil, err
 	}
 
-	acc, slots, perSlot, prices, err := loadSlots(from, to, batStock{})
+	acc, err := accumulate(from, to, batStock{})
 	if err != nil {
 		return nil, err
 	}
 
-	res := make(map[int64]float64)
-	for _, s := range slots {
-		if d := acc.addSlot(s, perSlot[s.Ts], prices[s.Ts]); d != 0 {
-			res[s.Ts] = d
-		}
-	}
-
-	return res, nil
+	return acc.deltas, nil
 }
 
 // applyGridCostDeltas moves the loadpoints' own prices into the grid import cost

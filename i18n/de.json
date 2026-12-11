@@ -169,8 +169,8 @@
       }
     },
     "circuit": {
-      "addTariff": "Netzbezugstarif hinzufügen",
       "addMeter": "Dedizierten Energiezähler hinzufügen",
+      "addTariff": "Netzbezugstarif hinzufügen",
       "custom": "Benutzerdefinierter Stromkreis",
       "deleteChildrenFirst": "Um diesen Stromkreis zu löschen, müssen zuerst die untergeordneten Stromkreise gelöscht werden.",
       "meterDedicated": "Dedizierter Zähler",

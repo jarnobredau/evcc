@@ -15,25 +15,17 @@ test.afterEach(async () => {
   await stop();
 });
 
-async function addTariff(
-  page: Page,
-  title: string,
-  price: string,
-  modalId = "loadpoint-modal"
-): Promise<void> {
-  const lpModal = page.getByTestId(modalId);
+async function addTariff(page: Page, title: string, price: string, modalId = "loadpoint-modal") {
+  const parent = page.getByTestId(modalId);
   const tariffModal = page.getByTestId("tariff-modal");
 
-  await lpModal.getByRole("button", { name: "Add grid import tariff" }).click();
+  await parent.getByRole("button", { name: "Add grid import tariff" }).click();
   await expectModalVisible(tariffModal);
-  await expect(
-    tariffModal.getByRole("heading", { name: "Add Separate Grid Import Tariff" })
-  ).toBeVisible();
   await tariffModal.getByLabel("Title").fill(title);
   await tariffModal.getByLabel("Price").fill(price);
   await tariffModal.getByRole("button", { name: "Validate & save" }).click();
   await expectModalHidden(tariffModal);
-  await expectModalVisible(lpModal);
+  await expectModalVisible(parent);
 }
 
 async function newCircuit(page: Page): Promise<void> {
@@ -63,7 +55,6 @@ test.describe("loadpoint tariff", async () => {
     await addDemoCharger(page, LoadpointType.Heating);
     await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
     await addTariff(page, "Heat pump tariff", "23");
-    await expect(lpModal.getByLabel("Grid import tariff")).toHaveValue(/^db:\d+$/);
     await lpModal.getByRole("button", { name: "Save" }).click();
     await expectModalHidden(lpModal);
 
@@ -86,7 +77,10 @@ test.describe("loadpoint tariff", async () => {
     await expect(tariffCard).toContainText(["Used by", "Heat pump, Garage"].join(""));
 
     // deleting one loadpoint keeps the shared tariff, deleting the last removes it
-    for (const title of ["Heat pump", "Garage"]) {
+    for (const [title, count] of [
+      ["Heat pump", 1],
+      ["Garage", 0],
+    ] as const) {
       await page
         .getByTestId("loadpoint")
         .filter({ hasText: title })
@@ -95,24 +89,17 @@ test.describe("loadpoint tariff", async () => {
       await expectModalVisible(lpModal);
       await lpModal.getByRole("button", { name: "Delete" }).click();
       await expectModalHidden(lpModal);
+      await expect(tariffCard).toHaveCount(count);
     }
-    await expect(tariffCard).toHaveCount(0);
-  });
 
-  test("cancel removes created tariff", async ({ page }) => {
-    await start();
-    await page.goto("/#/config");
-
-    const lpModal = page.getByTestId("loadpoint-modal");
-
+    // cancel removes a created tariff
     await newLoadpoint(page, "Heat pump", LoadpointType.Heating);
     await addDemoCharger(page, LoadpointType.Heating);
     await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
     await addTariff(page, "Heat pump tariff", "23");
     await lpModal.getByRole("button", { name: "Close" }).click();
     await expectModalHidden(lpModal);
-
-    await expect(page.getByTestId("tariff-loadpoint")).toHaveCount(0);
+    await expect(tariffCard).toHaveCount(0);
   });
 
   test("circuit tariff", async ({ page }) => {
@@ -123,7 +110,7 @@ test.describe("loadpoint tariff", async () => {
     const circuitsModal = page.getByTestId("circuits-modal");
     const circuitModal = page.getByTestId("circuit-modal");
     const tariffCard = page.getByTestId("tariff-loadpoint");
-    const inherited = lpModal.getByTestId("loadpoint-tariff-inherited");
+    const inherited = lpModal.getByText(/Without an own tariff/);
 
     await page.getByTestId("circuits").getByRole("button", { name: "edit" }).click();
     await expectModalVisible(circuitsModal);

@@ -181,12 +181,7 @@
 								{{ $t("config.loadpoint.addTariff") }}
 							</button>
 							<template v-if="inheritedTariff" #footer>
-								<div
-									class="form-text evcc-gray"
-									data-testid="loadpoint-tariff-inherited"
-								>
-									{{ inheritedTariff }}
-								</div>
+								<div class="form-text evcc-gray">{{ inheritedTariff }}</div>
 							</template>
 						</FormRow>
 
@@ -994,7 +989,6 @@ export default {
 		hasTariffChoice(): boolean {
 			return this.tariffOptions.length > 0 || !!this.values.tariff;
 		},
-		// tariff of the nearest circuit with one, applies while the loadpoint has none of its own
 		inheritedTariff(): string {
 			if (this.values.tariff) return "";
 			let circuit = this.circuits.find((c) => c.name === this.values.circuit);
@@ -1008,7 +1002,6 @@ export default {
 						circuit: circuitTitle(circuit),
 					});
 				}
-				// the circuit with PV and battery inherits no tariff from outside
 				if (String(circuit.config?.generation) === "true") return "";
 				const parent = circuit.config?.parent;
 				circuit = this.circuits.find((c) => c.name === parent);

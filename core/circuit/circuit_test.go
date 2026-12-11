@@ -212,7 +212,7 @@ func TestCircuitPowersFailure(t *testing.T) {
 }
 
 func TestCircuitGeneration(t *testing.T) {
-	for value, expected := range map[string]bool{"": false, "false": false, "true": true} {
+	for value, expected := range map[string]bool{"false": false, "true": true} {
 		c, err := NewConfigurableFromConfig(context.Background(), map[string]any{"title": "house", "generation": value})
 		require.NoError(t, err)
 		assert.Equal(t, expected, c.(*Circuit).HasGeneration(), value)

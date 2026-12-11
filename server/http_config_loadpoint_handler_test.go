@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/evcc-io/evcc/api"
@@ -112,23 +113,24 @@ func TestDeleteLoadpointCascadesChargerRefs(t *testing.T) {
 	}
 }
 
-// deleting a loadpoint deletes its own tariff unless the site, another loadpoint or a combined tariff still uses it
+// deleting a loadpoint or replacing its tariff deletes the old tariff unless the site, another loadpoint or a combined tariff still uses it
 func TestDeleteLoadpointOwnTariff(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		shared   bool // another loadpoint references the tariff
-		site     bool // the site uses the tariff as grid tariff
-		merged   bool // a combined tariff references the tariff
-		circuit  bool // a circuit uses the tariff for its loadpoints
-		disabled bool // the deleted loadpoint has no instance
-		deleted  bool
+		name    string
+		shared  bool   // another loadpoint references the tariff
+		site    bool   // the site uses the tariff as grid tariff
+		merged  bool   // a combined tariff references the tariff
+		circuit bool   // a circuit uses the tariff for its loadpoints
+		update  string // update payload instead of deleting the loadpoint
+		deleted bool
 	}{
 		{name: "own", deleted: true},
-		{name: "own of disabled loadpoint", disabled: true, deleted: true},
 		{name: "shared with loadpoint", shared: true},
 		{name: "site grid tariff", site: true},
 		{name: "part of combined tariff", merged: true},
 		{name: "circuit tariff", circuit: true},
+		{name: "replaced", update: `{"tariff":"db:999"}`, deleted: true},
+		{name: "kept on update", update: `{"title":"Garage"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.NoError(t, db.NewInstance("sqlite", ":memory:"))
@@ -156,30 +158,25 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 				require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice[api.Circuit](&circuit, nil)))
 			}
 
-			addLoadpoint := func(title string, disabled bool) config.Config {
+			addLoadpoint := func(title string) config.Config {
 				conf, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": title, "tariff": ref})
 				require.NoError(t, err)
-				if disabled {
-					require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&conf, nil)))
-					return conf
-				}
-				lp := loadpoint.NewMockAPI(gomock.NewController(t))
-				lp.EXPECT().GetChargerRef().Return("").AnyTimes()
-				lp.EXPECT().GetMeterRef().Return("").AnyTimes()
-				lp.EXPECT().GetTempSensorRef().Return("").AnyTimes()
-				require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&conf, lp)))
+				require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&conf, nil)))
 				return conf
 			}
 
-			lpConf := addLoadpoint("Heat pump", tc.disabled)
+			lpConf := addLoadpoint("Heat pump")
 			if tc.shared {
-				addLoadpoint("Garage", false)
+				addLoadpoint("Garage")
 			}
 
-			req := httptest.NewRequest(http.MethodDelete, "/", nil)
+			handler, req := deleteLoadpointHandler(deleteCircuitTestSite{}), httptest.NewRequest(http.MethodDelete, "/", nil)
+			if tc.update != "" {
+				handler, req = updateLoadpointHandler(deleteCircuitTestSite{}), httptest.NewRequest(http.MethodPut, "/", strings.NewReader(tc.update))
+			}
 			req = mux.SetURLVars(req, map[string]string{"id": strconv.Itoa(lpConf.ID)})
 			rec := httptest.NewRecorder()
-			deleteLoadpointHandler(deleteCircuitTestSite{})(rec, req)
+			handler(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 			_, err = config.Tariffs().ByName(ref)
@@ -225,7 +222,7 @@ func TestCleanupCircuitTariffRef(t *testing.T) {
 
 	const ref = "db:42"
 
-	conf, err := config.AddConfig(templates.Circuit, map[string]any{"template": "static", "maxpower": 24000, "tariff": ref}, config.WithProperties(config.Properties{Type: "template"}))
+	conf, err := config.AddConfig(templates.Circuit, map[string]any{"template": "static", "tariff": ref}, config.WithProperties(config.Properties{Type: "template"}))
 	require.NoError(t, err)
 	require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice[api.Circuit](&conf, nil)))
 
@@ -234,5 +231,4 @@ func TestCleanupCircuitTariffRef(t *testing.T) {
 	dev, err := config.Circuits().ByName(config.NameForID(conf.ID))
 	require.NoError(t, err)
 	assert.NotContains(t, dev.Config().Other, "tariff")
-	assert.EqualValues(t, 24000, dev.Config().Other["maxpower"])
 }

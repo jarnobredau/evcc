@@ -14,6 +14,7 @@ import (
 	"github.com/evcc-io/evcc/core/types"
 	"github.com/evcc-io/evcc/hems/hems"
 	"github.com/evcc-io/evcc/util/config"
+	"github.com/evcc-io/evcc/util/grid"
 	"github.com/evcc-io/evcc/util/modbus"
 	"github.com/samber/lo"
 )
@@ -47,23 +48,34 @@ func (c consumerLoad) GetMaxPhaseCurrent() float64 { return c.current }
 func (c consumerLoad) GetTariffRef() string { return "" }
 
 // consumerCircuitLoads returns the measured consumer meters assigned to a circuit
-func (site *Site) consumerCircuitLoads(mm []types.Measurement) []consumerLoad {
+func (site *Site) consumerCircuitLoads(meters []config.Device[api.Meter], mm []types.Measurement) []consumerLoad {
 	circuits := site.GetConsumerCircuits()
 
 	var res []consumerLoad
-	for _, m := range mm {
+	for i, m := range mm {
 		dev, err := config.Circuits().ByName(circuits[m.Name])
 		if err != nil || dev.Instance() == nil {
 			continue
 		}
+		power := max(0, m.Power)
 		res = append(res, consumerLoad{
 			ref:     m.Name,
 			circuit: dev.Instance(),
-			power:   max(0, m.Power),
-			current: lo.Max(lo.Map(m.Currents, func(c float64, _ int) float64 { return math.Abs(c) })),
+			power:   power,
+			current: consumerCurrent(meters[i].Instance(), power),
 		})
 	}
 	return res
+}
+
+// consumerCurrent returns the highest phase current, else the power on one phase to never count too little
+func consumerCurrent(meter api.Meter, power float64) float64 {
+	if pc, ok := api.Cap[api.PhaseCurrents](meter); ok {
+		if i1, i2, i3, err := pc.Currents(); err == nil {
+			return max(math.Abs(i1), math.Abs(i2), math.Abs(i3))
+		}
+	}
+	return grid.PowerToCurrent(power, 1)
 }
 
 // updateCircuits updates all circuits' power and currents

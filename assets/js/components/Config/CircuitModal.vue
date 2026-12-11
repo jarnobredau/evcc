@@ -305,7 +305,6 @@ export default defineComponent({
 			this.createdTariffs = this.createdTariffs.filter((t) => t !== this.savedTariff);
 			this.$emit("changed", name);
 		},
-		// circuit tariffs only load while referenced, an unsaved one would linger invisibly
 		async removeCreatedTariffs() {
 			if (isNestedIn("circuit") || this.createdTariffs.length === 0) return;
 			const tariffs = createDeviceUtils("tariff");

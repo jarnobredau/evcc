@@ -211,7 +211,7 @@
       "title": "Load Management",
       "meterDedicated": "Meter",
       "meterGrid": "Grid",
-      "generation": "PV & battery",
+      "generation": "Solar & battery",
       "usableMeters": "Usable meter references"
     },
     "consumer": {
@@ -764,7 +764,7 @@
     },
     "meter": {
       "cancel": "Cancel",
-      "circuitHelp": "Counts towards the load management of the circuit and uses its grid import tariff. Outside the circuit with PV and battery, solar and battery supply the inner circuits first.",
+      "circuitHelp": "Counts towards the load management of the circuit and uses its grid import tariff. Outside the circuit with solar and battery, both supply the inner circuits first.",
       "circuitLabel": "Circuit",
       "convertToConsumer": {
         "confirm": "Converts this \"additional meter\" to a \"consumer\".",

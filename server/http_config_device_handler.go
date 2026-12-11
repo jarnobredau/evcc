@@ -507,7 +507,11 @@ func updateDeviceHandler(site site.API, authObject auth.Auth) http.HandlerFunc {
 			err = updateDevice(ctx, id, class, req, vehicle.NewFromConfig, config.Vehicles(), force)
 
 		case templates.Circuit:
+			oldTariff := circuitTariffRef(id)
 			err = updateDevice(ctx, id, class, req, circuit.NewFromConfig, config.Circuits(), force)
+			if err == nil && circuitTariffRef(id) != oldTariff {
+				err = deleteUnusedTariff(site, oldTariff, config.NameForID(id))
+			}
 
 		case templates.Curtailer:
 			err = updateDevice(ctx, id, class, req, curtailer.NewFromConfig, config.Curtailers(), force)
@@ -589,6 +593,16 @@ func cleanupSiteMeterRef(name string, get func() []string, set func([]string)) {
 	}
 }
 
+// circuitTariffRef returns the tariff reference of a stored circuit
+func circuitTariffRef(id int) string {
+	dev, err := config.Circuits().ByName(config.NameForID(id))
+	if err != nil {
+		return ""
+	}
+	ref, _ := dev.Config().Property("tariff").(string)
+	return ref
+}
+
 // cleanupCircuitRef removes a device reference (meter, tariff) from circuit configuration
 func cleanupCircuitRef(key, name string) {
 	for _, dev := range config.Circuits().Devices() {
@@ -632,26 +646,21 @@ func cleanupTariffRef(name string) {
 	settings.SetJson(keys.TariffRefs, refs)
 }
 
-// tariffInUse reports whether the site or a loadpoint other than except references the tariff
+// tariffInUse reports whether the site, a loadpoint or circuit other than except, or a combined tariff references the tariff
 func tariffInUse(name, except string) bool {
-	if settings.Exists(keys.TariffRefs) {
-		var refs globalconfig.TariffRefs
-		if err := settings.Json(keys.TariffRefs, &refs); err == nil && slices.Contains(slices.Collect(refs.Used()), name) {
-			return true
-		}
+	var refs globalconfig.TariffRefs
+	if err := settings.Json(keys.TariffRefs, &refs); err == nil && slices.Contains(slices.Collect(refs.Used()), name) {
+		return true
 	}
 
 	for _, dev := range config.Loadpoints().Devices() {
-		if dev.Config().Name == except {
-			continue
-		}
-		if dev.Config().Other["tariff"] == name {
+		if conf := dev.Config(); conf.Name != except && conf.Other["tariff"] == name {
 			return true
 		}
 	}
 
 	for _, dev := range config.Circuits().Devices() {
-		if ref, _ := dev.Config().Property("tariff").(string); ref == name {
+		if conf := dev.Config(); conf.Name != except && conf.Property("tariff") == name {
 			return true
 		}
 	}
@@ -831,10 +840,10 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 			}
 
 		case templates.Circuit:
-			var meterRef, tariffRef string
+			tariffRef := circuitTariffRef(id)
+			var meterRef string
 			if circuit, lookupErr := config.Circuits().ByName(config.NameForID(id)); lookupErr == nil {
 				meterRef, _ = circuit.Config().Property("meter").(string)
-				tariffRef, _ = circuit.Config().Property("tariff").(string)
 			}
 
 			err = deleteDevice(id, config.Circuits())
@@ -849,9 +858,8 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 
 			cleanupConsumerCircuits(site, config.NameForID(id))
 
-			// circuit tariffs only load while referenced, a left over one would linger invisibly
 			if err == nil {
-				if delErr := deleteUnusedTariff(site, tariffRef, ""); delErr != nil {
+				if delErr := deleteUnusedTariff(site, tariffRef, config.NameForID(id)); delErr != nil {
 					log.ERROR.Printf("delete circuit tariff %s: %v", tariffRef, delErr)
 				}
 			}

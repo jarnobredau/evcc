@@ -256,7 +256,7 @@ func newLoadpointHandler() http.HandlerFunc {
 }
 
 // updateLoadpointHandler returns a device configurations by class
-func updateLoadpointHandler() http.HandlerFunc {
+func updateLoadpointHandler(site site.API) http.HandlerFunc {
 	h := config.Loadpoints()
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -301,6 +301,7 @@ func updateLoadpointHandler() http.HandlerFunc {
 		}
 
 		other := configurable.Config().Other
+		oldTariff, _ := other["tariff"].(string)
 		if err := mergo.Merge(&other, src, mergo.WithOverride); err != nil {
 			jsonError(w, http.StatusBadRequest, err)
 			return
@@ -334,6 +335,13 @@ func updateLoadpointHandler() http.HandlerFunc {
 		if instance != nil {
 			if err := dynamic.Apply(instance); err != nil {
 				jsonError(w, errorStatus(err), err)
+				return
+			}
+		}
+
+		if ref, _ := configurable.Config().Other["tariff"].(string); ref != oldTariff {
+			if err := deleteUnusedTariff(site, oldTariff, config.NameForID(id)); err != nil {
+				jsonError(w, http.StatusBadRequest, err)
 				return
 			}
 		}
@@ -429,7 +437,7 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 	}
 }
 
-// deleteUnusedTariff deletes an own tariff of a loadpoint or circuit unless the site, another loadpoint, a circuit or a combined tariff uses it
+// deleteUnusedTariff deletes the tariff unless something else references it
 func deleteUnusedTariff(site site.API, ref, owner string) error {
 	if ref == "" || tariffInUse(ref, owner) {
 		return nil

@@ -111,7 +111,6 @@ func TestLoadpointLevelsByCircuit(t *testing.T) {
 	inner, outer, legacy := testEntity(t, Loadpoint, "inner"), testEntity(t, Loadpoint, "outer"), testEntity(t, Loadpoint, "legacy")
 
 	slot := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
-	price := func(v float64) *float64 { return &v }
 
 	// pv covers home and two loadpoints: the inner one, then the outer one on the site price, the legacy
 	// row with an own price but no level counts as outer and is served last
@@ -121,9 +120,9 @@ func TestLoadpointLevelsByCircuit(t *testing.T) {
 	require.NoError(t, persist(outer, slot, 1, 0, nil, false))
 	require.NoError(t, persist(legacy, slot, 1, 0, nil, false))
 	require.NoError(t, persist(grid, slot, 1, 0, nil, false))
-	require.NoError(t, PersistTariffs(slot, price(0.35), price(0.07), nil, nil))
+	require.NoError(t, PersistTariffs(slot, new(0.35), new(0.07), nil, nil))
 	require.NoError(t, (&Collector{entity: outer}).PersistGridTariff(slot, nil, 1))
-	require.NoError(t, db.Instance.Create(&loadpointTariff{Timestamp: slot.Unix(), Meter: legacy.Id, Grid: price(0.23)}).Error)
+	require.NoError(t, db.Instance.Create(&loadpointTariff{Timestamp: slot.Unix(), Meter: legacy.Id, Grid: new(0.23)}).Error)
 
 	res, err := QueryFlow(slot, slot.Add(15*time.Minute))
 	require.NoError(t, err)

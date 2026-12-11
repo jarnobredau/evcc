@@ -30,7 +30,7 @@ type Circuit struct {
 	timeout  time.Duration
 
 	tariffRef  string // grid tariff of the loadpoints in this circuit, resolved on use
-	generation bool   // PV and battery are connected inside this circuit
+	generation bool
 
 	maxCurrent    float64                 // max allowed current
 	maxPower      float64                 // max allowed power
@@ -89,7 +89,6 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.C
 	if err != nil {
 		return nil, err
 	}
-
 	circuit.tariffRef = cc.TariffRef
 	circuit.generation = cc.Generation
 

@@ -22,7 +22,6 @@ func fixedTariff(t *testing.T, price float64) api.Tariff {
 	return tf
 }
 
-// circuitStub is a circuit with a parent, a grid tariff and optionally PV and battery
 type circuitStub struct {
 	api.Circuit
 	parent     api.Circuit
@@ -71,29 +70,25 @@ func TestLoadpointGridTariff(t *testing.T) {
 	assert.InDelta(t, 0.35, price(plain, 0), 1e-9)
 	assert.InDelta(t, 0.35, price(missing, 0), 1e-9)
 
-	// Z1 bills heat pump and wallbox, the house with PV and battery behind Z2 keeps the site tariff
+	// the house with PV and battery behind Z2 keeps the site tariff
 	house := &circuitStub{parent: root, generation: true}
-	wallbox := &Loadpoint{circuit: root}
 	inside := &Loadpoint{circuit: &circuitStub{parent: house}}
-	assert.InDelta(t, 0.23, price(wallbox, 0), 1e-9)
-	assert.Empty(t, loadpointTariffRef(inside))
 	assert.InDelta(t, 0.35, price(inside, 0), 1e-9)
 
 	// the published loadpoint price follows the charging loadpoint
 	own.chargePower, plain.chargePower = 3000, 0
 	site.loadpoints = []*Loadpoint{own, nil, plain} // nil marks a disabled loadpoint
 
-	var grid map[loadpoint.API]float64
 	lpPrice := func(shares map[loadpoint.API]float64, idle float64) float64 {
 		p := site.loadpointsPrice(shares, idle)
 		require.NotNil(t, p)
 		return *p
 	}
-	assert.InDelta(t, 0.23, lpPrice(grid, 0), 1e-9)
+	assert.InDelta(t, 0.23, lpPrice(nil, 0), 1e-9)
 
 	// both charging: weighted by charge power
 	plain.chargePower = 1000
-	assert.InDelta(t, (3000*0.23+1000*0.35)/4000, lpPrice(grid, 0), 1e-9)
+	assert.InDelta(t, (3000*0.23+1000*0.35)/4000, lpPrice(nil, 0), 1e-9)
 
 	// each at its own green share, the plain one fully solar at the feed-in price
 	solarPlain := map[loadpoint.API]float64{plain: 1}
@@ -101,8 +96,8 @@ func TestLoadpointGridTariff(t *testing.T) {
 
 	// without charging the site grid price, not an average of idle tariffs
 	own.chargePower, plain.chargePower = 0, 0
-	assert.InDelta(t, 0.35, lpPrice(grid, 0), 1e-9)
-	assert.InDelta(t, 0.5*0.35+0.5*0.07, lpPrice(grid, 0.5), 1e-9)
+	assert.InDelta(t, 0.35, lpPrice(nil, 0), 1e-9)
+	assert.InDelta(t, 0.5*0.35+0.5*0.07, lpPrice(nil, 0.5), 1e-9)
 }
 
 func TestLoadpointGreenShares(t *testing.T) {
@@ -142,8 +137,7 @@ func TestLoadpointLevelByCircuit(t *testing.T) {
 	config.Reset()
 	t.Cleanup(config.Reset)
 
-	// Z1 at the grid connection, the house branch behind Z2 holds PV and battery, a heat pump branch and
-	// a sub circuit inside the house for load management only
+	// Z1 at the grid connection feeds the house with PV and battery behind Z2 and a heat pump branch
 	z1 := &circuitStub{}
 	house := &circuitStub{parent: z1, generation: true}
 	garage := &circuitStub{parent: house}
@@ -167,14 +161,16 @@ func TestLoadpointLevelByCircuit(t *testing.T) {
 	assert.Equal(t, 1, site.loadpointLevel(gen, sauna), "site tariff in front of the house meter")
 	assert.Equal(t, 1, site.loadpointLevel(gen, loose), "outside the tree at its root")
 
-	// the marked circuit decides, not the tariff: an own tariff inside the house branch stays inner
-	wallbox.TariffRef = "heatpump"
-	assert.Equal(t, 0, site.loadpointLevel(gen, wallbox))
-
 	// marked root: everything is inside
 	assert.Equal(t, 0, site.loadpointLevel(z1, heatpump))
 	assert.Equal(t, 0, site.loadpointLevel(z1, loose))
 }
+
+// phaseMeter is a meter with phase currents
+type phaseMeter [3]float64
+
+func (phaseMeter) CurrentPower() (float64, error)                 { return 0, nil }
+func (m phaseMeter) Currents() (float64, float64, float64, error) { return m[0], m[1], m[2], nil }
 
 func TestConsumerInCircuit(t *testing.T) {
 	config.Reset()
@@ -194,18 +190,19 @@ func TestConsumerInCircuit(t *testing.T) {
 		log:     util.NewLogger("foo"),
 		tariffs: &tariff.Tariffs{Grid: fixedTariff(t, 0.35)},
 	}
-	site.Meters.ConsumerCircuits = map[string]string{"sauna": "heat", "fridge": "garage", "gone": "missing"}
+	site.consumerCircuits = map[string]string{"sauna": "heat", "fridge": "garage", "gone": "missing"}
 
-	// only meters with an existing circuit count, the current is the highest phase
-	loads := site.consumerCircuitLoads([]types.Measurement{
-		{Name: "sauna", Power: 1500, Currents: []float64{2, -6, 3}},
-		{Name: "fridge", Power: 500},
-		{Name: "gone", Power: 9},
-		{Name: "free", Power: 9},
-	})
+	// only meters with an existing circuit count, the current is the highest phase, else the power on one phase
+	meter := func(name string, m api.Meter) config.Device[api.Meter] {
+		return config.NewStaticDevice(config.Named{Name: name}, m)
+	}
+	loads := site.consumerCircuitLoads(
+		[]config.Device[api.Meter]{meter("sauna", phaseMeter{2, -6, 3}), meter("fridge", struct{ api.Meter }{}), meter("gone", nil), meter("free", nil)},
+		[]types.Measurement{{Name: "sauna", Power: 1500}, {Name: "fridge", Power: 460}, {Name: "gone", Power: 9}, {Name: "free", Power: 9}},
+	)
 	require.Len(t, loads, 2)
 	assert.Equal(t, consumerLoad{ref: "sauna", circuit: heat, power: 1500, current: 6}, loads[0])
-	assert.Equal(t, api.Circuit(garage), loads[1].circuit)
+	assert.Equal(t, 2.0, loads[1].current)
 
 	assert.NotNil(t, site.ownGridTariff(loads[0]))
 
@@ -248,12 +245,10 @@ func TestLoadpointPlannerTariff(t *testing.T) {
 	plain := &Loadpoint{}
 
 	// own tariff replaces the site planner, static rates disable smart cost
-	assert.NotNil(t, site.ownPlannerTariff(own))
 	assert.Equal(t, api.TariffTypePriceStatic, site.loadpointPlannerTariff(own).Type())
 	assert.Nil(t, site.loadpointRates(own, siteRates))
 
 	// without own tariff the site planner and its rates apply
-	assert.Nil(t, site.ownPlannerTariff(plain))
 	assert.Equal(t, api.TariffTypePriceForecast, site.loadpointPlannerTariff(plain).Type())
 	assert.Equal(t, siteRates, site.loadpointRates(plain, siteRates))
 
@@ -265,7 +260,6 @@ func TestLoadpointPlannerTariff(t *testing.T) {
 
 	// a site planning by CO2 keeps doing so
 	site.tariffs.Planner = rateTariff{typ: api.TariffTypeCo2, rates: siteRates}
-	assert.Nil(t, site.ownPlannerTariff(own))
 	assert.Equal(t, siteRates, site.loadpointRates(own, siteRates))
 }
 

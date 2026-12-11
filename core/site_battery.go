@@ -422,16 +422,13 @@ func (site *Site) smartCostActive(lp loadpoint.API, rate api.Rate) bool {
 	if lp.GetMode() != api.ModeSmart {
 		return false
 	}
-	limit := lp.GetSmartCostLimit()
-	if limit == nil {
-		return false
-	}
 	// a loadpoint with its own tariff compares against its own price
 	if own := site.ownPlannerTariff(lp); own != nil {
 		rates, _ := dynamicRates(own)
 		rate = site.currentRate(rates)
 	}
-	return !rate.IsZero() && rate.Value <= *limit
+	limit := lp.GetSmartCostLimit()
+	return limit != nil && !rate.IsZero() && rate.Value <= *limit
 }
 
 func (site *Site) batteryGridChargeActive(rate api.Rate) bool {

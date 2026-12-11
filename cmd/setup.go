@@ -1503,7 +1503,7 @@ func validateCircuits(loadpoints []*core.Loadpoint) error {
 	var hasRoot bool
 
 	if gen := circuit.GenerationCircuits(); len(gen) > 1 {
-		log.WARN.Printf("multiple circuits with PV and battery, using %s", gen[0].GetTitle())
+		log.WARN.Printf("multiple circuits with solar and battery, using %s", gen[0].GetTitle())
 	}
 
 CONTINUE:

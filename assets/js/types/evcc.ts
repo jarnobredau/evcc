@@ -279,7 +279,7 @@ export interface State {
   tariffSolar?: number;
   /** Current energy price of home consumption per kWh, taking the green energy share into account. */
   tariffPriceHome?: number;
-  /** Current energy price of charging and heating per kWh, taking the green energy share into account. Charging points and heaters with their own grid import tariff are weighted by power, the site grid price applies while none is running. */
+  /** Current energy price of charging and heating per kWh, taking the green energy share into account. Own grid import tariffs are weighted by power. */
   tariffPriceLoadpoints?: number;
   /** Current CO₂ emissions of home consumption in g/kWh, taking the green energy share into account. */
   tariffCo2Home?: number;
@@ -552,7 +552,7 @@ export interface ConfigCircuit extends Entity<{
   meter?: string;
   parent: string;
   tariff?: string;
-  /** PV and battery are connected inside this circuit. Template values arrive as strings. */
+  /** Solar and battery are connected inside this circuit. Template values arrive as strings. */
   generation?: boolean | string;
   title?: string;
 }> {
@@ -1614,7 +1614,6 @@ export interface SiteConfig {
   ext: string[] | null;
   consumer: string[] | null;
   curtail: string[] | null;
-  // circuit of a consumer meter by meter name
   consumerCircuits?: Record<string, string>;
 }
 

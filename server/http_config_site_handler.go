@@ -29,7 +29,7 @@ func siteHandler(site site.API) http.HandlerFunc {
 			Consumer []string `json:"consumer"`
 			Curtail  []string `json:"curtail"`
 
-			ConsumerCircuits map[string]string `json:"consumerCircuits,omitempty"`
+			Circuits map[string]string `json:"consumerCircuits,omitempty"`
 		}{
 			Title:    site.GetTitle(),
 			Grid:     site.GetGridMeterRef(),
@@ -39,8 +39,7 @@ func siteHandler(site site.API) http.HandlerFunc {
 			Aux:      site.GetAuxMeterRefs(),
 			Ext:      site.GetExtMeterRefs(),
 			Consumer: site.GetConsumerMeterRefs(),
-
-			ConsumerCircuits: site.GetConsumerCircuits(),
+			Circuits: site.GetConsumerCircuits(),
 		}
 
 		jsonWrite(w, res)
@@ -139,10 +138,12 @@ func updateSiteHandler(site site.API) http.HandlerFunc {
 		if payload.Circuits != nil {
 			circuits := *payload.Circuits
 			maps.DeleteFunc(circuits, func(_, circuit string) bool { return circuit == "" })
-			if !validateRefs(w, slices.Collect(maps.Keys(circuits))) {
-				return
-			}
-			for _, circuit := range circuits {
+			consumers := site.GetConsumerMeterRefs()
+			for meter, circuit := range circuits {
+				if !slices.Contains(consumers, meter) {
+					jsonError(w, http.StatusBadRequest, fmt.Errorf("not a consumer meter: %s", meter))
+					return
+				}
 				if _, err := config.Circuits().ByName(circuit); err != nil {
 					jsonError(w, http.StatusBadRequest, err)
 					return
