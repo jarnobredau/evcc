@@ -1,6 +1,7 @@
 package server
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 type deleteCircuitTestSite struct {
 	site.API
 	gridMeterRef string
+	circuits     map[string]string
 }
 
 func (s deleteCircuitTestSite) GetGridMeterRef() string {
@@ -32,6 +34,13 @@ func (s deleteCircuitTestSite) GetBatteryMeterRefs() []string  { return nil }
 func (s deleteCircuitTestSite) GetAuxMeterRefs() []string      { return nil }
 func (s deleteCircuitTestSite) GetExtMeterRefs() []string      { return nil }
 func (s deleteCircuitTestSite) GetConsumerMeterRefs() []string { return nil }
+
+func (s deleteCircuitTestSite) GetConsumerCircuits() map[string]string { return maps.Clone(s.circuits) }
+
+func (s deleteCircuitTestSite) SetConsumerCircuits(c map[string]string) {
+	clear(s.circuits)
+	maps.Copy(s.circuits, c)
+}
 
 // deleting a circuit deletes its dedicated meter and its tariff, replacing the tariff deletes the old one
 func TestDeleteCircuitMeter(t *testing.T) {
@@ -110,6 +119,16 @@ func TestDeleteCircuitMeter(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCleanupConsumerCircuits(t *testing.T) {
+	site := deleteCircuitTestSite{circuits: map[string]string{"db:1": "db:5", "db:2": "db:6", "db:3": "db:5"}}
+
+	cleanupConsumerCircuits(site, "db:5")
+	assert.Equal(t, map[string]string{"db:2": "db:6"}, site.circuits, "deleted circuit")
+
+	cleanupConsumerCircuits(site, "db:2")
+	assert.Empty(t, site.circuits, "deleted meter")
 }
 
 func TestDeviceConfigMapCustomYamlRedacted(t *testing.T) {

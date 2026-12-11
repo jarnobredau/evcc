@@ -2,7 +2,9 @@ package server
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +28,8 @@ func siteHandler(site site.API) http.HandlerFunc {
 			Ext      []string `json:"ext"`
 			Consumer []string `json:"consumer"`
 			Curtail  []string `json:"curtail"`
+
+			Circuits map[string]string `json:"consumerCircuits,omitempty"`
 		}{
 			Title:    site.GetTitle(),
 			Grid:     site.GetGridMeterRef(),
@@ -35,6 +39,7 @@ func siteHandler(site site.API) http.HandlerFunc {
 			Aux:      site.GetAuxMeterRefs(),
 			Ext:      site.GetExtMeterRefs(),
 			Consumer: site.GetConsumerMeterRefs(),
+			Circuits: site.GetConsumerCircuits(),
 		}
 
 		jsonWrite(w, res)
@@ -63,6 +68,7 @@ func updateSiteHandler(site site.API) http.HandlerFunc {
 			Ext      *[]string
 			Consumer *[]string
 			Curtail  *[]string
+			Circuits *map[string]string `json:"consumerCircuits"`
 		}
 
 		if err := jsonDecoder(r.Body).Decode(&payload); err != nil {
@@ -126,6 +132,25 @@ func updateSiteHandler(site site.API) http.HandlerFunc {
 
 			site.SetConsumerMeterRefs(*payload.Consumer)
 			setConfigDirty()
+		}
+
+		// applies live, the circuits sum up their consumers each cycle
+		if payload.Circuits != nil {
+			circuits := *payload.Circuits
+			maps.DeleteFunc(circuits, func(_, circuit string) bool { return circuit == "" })
+			consumers := site.GetConsumerMeterRefs()
+			for meter, circuit := range circuits {
+				if !slices.Contains(consumers, meter) {
+					jsonError(w, http.StatusBadRequest, fmt.Errorf("not a consumer meter: %s", meter))
+					return
+				}
+				if _, err := config.Circuits().ByName(circuit); err != nil {
+					jsonError(w, http.StatusBadRequest, err)
+					return
+				}
+			}
+
+			site.SetConsumerCircuits(circuits)
 		}
 
 		if payload.Curtail != nil {

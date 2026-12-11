@@ -19,6 +19,7 @@ export interface ModalResult {
   name?: string;
   id?: number;
   type?: string;
+  circuit?: string;
 }
 
 export type ModalFade = "left" | "right" | undefined;

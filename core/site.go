@@ -80,6 +80,10 @@ type Site struct {
 	consumerMeters []config.Device[api.Meter] // Consumer meters
 	curtailers     []config.Device[api.Curtailer]
 
+	// consumer meters in a circuit
+	consumerCircuits map[string]string // circuit ref by meter ref
+	consumerLoads    []consumerLoad    // last measured
+
 	// current HEMS dim decision, nil without HEMS statement
 	dimState *dimState
 
@@ -443,6 +447,10 @@ func (site *Site) restoreMetersAndTitle() {
 	}
 	if v, err := settings.String(keys.ConsumerMeters); err == nil && v != "" {
 		site.Meters.ConsumerMetersRef = append(site.Meters.ConsumerMetersRef, filterConfigurableMeter(strings.Split(v, ","))...)
+	}
+	var circuits map[string]string
+	if err := settings.Json(keys.ConsumerCircuits, &circuits); err == nil && len(circuits) > 0 {
+		site.consumerCircuits = circuits
 	}
 	if v, err := settings.String(keys.Curtailers); err == nil && v != "" {
 		site.CurtailersRef = append(site.CurtailersRef, filterConfigurableCurtailers(strings.Split(v, ","))...)
@@ -1020,6 +1028,7 @@ func (site *Site) updateConsumerMeters() {
 	}
 
 	mm := site.collectMeters("consumer", site.consumerMeters)
+	site.consumerLoads = site.consumerCircuitLoads(site.consumerMeters, mm)
 
 	site.addMeterEnergy(site.consumerMeters, mm)
 
