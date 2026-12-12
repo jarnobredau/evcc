@@ -36,8 +36,8 @@ params:
       de: Batteriesteuerung
     type: bool
     help:
-      en: "Requires battery type 'iq'. Overrides the gateway's local scheduler. If evcc stops, the override stays active until evcc runs again."
-      de: "Erfordert Batterietyp 'iq'. Übersteuert den lokalen Zeitplan des Gateways. Stoppt evcc, bleibt die Übersteuerung aktiv, bis evcc wieder läuft."
+      en: "Requires battery type 'iq' and a persistent database. After a crash, the gateway override can remain active until evcc restarts. Disabling control still allows evcc to release its last override."
+      de: "Erfordert Batterietyp 'iq' und eine dauerhafte Datenbank. Nach einem Absturz kann die Übersteuerung des Gateways bis zum Neustart von evcc aktiv bleiben. Auch bei deaktivierter Steuerung kann evcc die letzte eigene Übersteuerung aufheben."
     advanced: true
     usages: ["battery"]
   - preset: battery-params
@@ -258,11 +258,14 @@ render: |
     cache: {{ .cache }}
     timeout: {{ .timeout }}
     jq: '[.[].devices[] | select(.percentFull != null) | .percentFull] | add / length'
-  {{- if .batterycontrol }}
-  {{- if ne .battery_type "iq" }}
+  {{- if and .batterycontrol (ne .battery_type "iq") }}
   {{- fail "batterycontrol requires battery_type: iq" }}
   {{- end }}
+  {{- if eq .battery_type "iq" }}
   batterymoderecoverykey: {{ printf "enphase:%s" (.host | lower) | quote }}
+  {{- if not .batterycontrol }}
+  batterymoderecoveryonly: true
+  {{- end }}
   batterymode:
     source: switch
     switch:
@@ -273,6 +276,7 @@ render: |
       (list 4 5 "holdcharge: Discharge to Load")
       (list 5 3 "discharge: Discharge to Grid")
     }}
+    {{- if and (not $.batterycontrol) (ne (index $mode 0) 1) }}{{ continue }}{{ end }}
     - case: {{ index $mode 0 }} # {{ index $mode 2 }}
       set:
         source: http

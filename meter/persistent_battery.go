@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/evcc-io/evcc/api"
-	"github.com/evcc-io/evcc/db"
 	"github.com/evcc-io/evcc/db/settings"
 )
 
@@ -25,12 +24,8 @@ func (c *persistentBatteryController) SetBatteryMode(mode api.BatteryMode) error
 
 func (c *persistentBatteryController) setBatteryMode(mode api.BatteryMode) error {
 	if mode != api.BatteryNormal {
-		if db.Instance == nil {
-			return errors.New("battery mode recovery requires a database")
-		}
 		// Record ownership before sending: the gateway may apply a command even if the request times out.
-		settings.SetBool(c.key, true)
-		if err := settings.Persist(); err != nil {
+		if err := settings.SetDurableFlag(c.key, true); err != nil {
 			return fmt.Errorf("persist battery override: %w", err)
 		}
 	}
@@ -39,7 +34,7 @@ func (c *persistentBatteryController) setBatteryMode(mode api.BatteryMode) error
 		return err
 	}
 	if mode == api.BatteryNormal {
-		return settings.Delete(c.key)
+		return settings.SetDurableFlag(c.key, false)
 	}
 	return nil
 }

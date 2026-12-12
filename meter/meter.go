@@ -29,14 +29,15 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 		pvMaxACPowerCtx `mapstructure:",squash"`
 
 		// battery
-		batteryCapacityCtx     `mapstructure:",squash"`
-		batterySocLimitsCtx    `mapstructure:",squash"`
-		batteryPowerLimitsCtx  `mapstructure:",squash"`
-		Soc                    *plugin.Config // optional
-		LimitSoc               *plugin.Config // optional
-		BatteryMode            *plugin.Config // optional
-		BatteryModeRecoveryKey string         // optional, releases a lingering batteryMode override after restart
-		BatteryModes           []string       // optional, modes supported by batteryMode if it cannot report them itself
+		batteryCapacityCtx      `mapstructure:",squash"`
+		batterySocLimitsCtx     `mapstructure:",squash"`
+		batteryPowerLimitsCtx   `mapstructure:",squash"`
+		Soc                     *plugin.Config // optional
+		LimitSoc                *plugin.Config // optional
+		BatteryMode             *plugin.Config // optional
+		BatteryModeRecoveryKey  string         // optional, releases a lingering batteryMode override after restart
+		BatteryModeRecoveryOnly bool
+		BatteryModes            []string // optional, modes supported by batteryMode if it cannot report them itself
 	}
 
 	if err := util.DecodeOther(other, &cc); err != nil {
@@ -146,6 +147,9 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 					key:               "battery.override." + cc.BatteryModeRecoveryKey,
 				}
 				implement.Has[api.BatteryModeRestorer](m, persistent)
+				if cc.BatteryModeRecoveryOnly {
+					return m, nil
+				}
 				ctrl = persistent
 			}
 			implement.Has(m, ctrl)
