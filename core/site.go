@@ -1154,7 +1154,6 @@ func (site *Site) updateMeters() (siteState, error) {
 	eg.Go(func() error { site.updatePvMeters(); return nil })
 	eg.Go(func() error { site.updateBatteryMeters(); return nil })
 	eg.Go(func() error { site.updateAuxMeters(); return nil })
-	eg.Go(func() error { site.updateConsumerMeters(); return nil })
 	eg.Go(func() error { site.updateExtMeters(); return nil })
 
 	eg.Go(site.updateGridMeter)
@@ -1400,6 +1399,8 @@ func (site *Site) update(lp updater) {
 		site.publishSmartCost(lp)
 	}
 
+	// like the loadpoints, consumer meters in a circuit count with this cycle's measurement
+	site.updateConsumerMeters()
 	site.updateCircuits()
 	site.applyHemsLimits()
 

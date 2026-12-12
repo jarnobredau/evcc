@@ -142,7 +142,7 @@
 <script lang="ts">
 import { defineComponent, type PropType } from "vue";
 import DeviceModalBase from "./DeviceModal/DeviceModalBase.vue";
-import { createDeviceUtils, discardTariffs } from "./DeviceModal";
+import { discardTariffs, removeUnusedTariff } from "./DeviceModal";
 import type { ApiData, DeviceValues, Product, TemplateParam } from "./DeviceModal";
 import type { ConfigCircuit, ConfigMeter } from "@/types/evcc";
 import { type TemplateGroup, customTemplateOption } from "./DeviceModal/TemplateSelector.vue";
@@ -307,9 +307,8 @@ export default defineComponent({
 		},
 		async removeCreatedTariffs() {
 			if (isNestedIn("circuit") || this.createdTariffs.length === 0) return;
-			const tariffs = createDeviceUtils("tariff");
 			for (const name of this.createdTariffs.splice(0)) {
-				await tariffs.remove(parseInt(name.slice(3))).catch(console.error);
+				await removeUnusedTariff(name).catch(console.error);
 			}
 			this.$emit("changed");
 		},
@@ -324,7 +323,8 @@ export default defineComponent({
 			// always sent, so a parent inside custom yaml cannot break the hierarchy
 			data["parent"] = data["parent"] ?? "";
 			if (!data["meter"]) delete data["meter"];
-			if (!data["tariff"]) delete data["tariff"];
+			// a custom circuit sets its tariff in its yaml, a hidden value must not override it
+			if (!data["tariff"] || data["type"] === ConfigType.Custom) delete data["tariff"];
 			this.savedTariff = (data["tariff"] as string) ?? "";
 			return data;
 		},

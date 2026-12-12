@@ -139,8 +139,9 @@ func (site *Site) loadpointGridTariff(lp loadpoint.API) api.Tariff {
 
 // lookupTariff resolves a tariff reference, nil if unset or not available.
 // Loadpoints are configured before tariffs, hence references are resolved on use.
+// A tariff that failed to start has no type until a retry creates it.
 func lookupTariff(ref string) api.Tariff {
-	if dev, err := config.Tariffs().ByName(ref); err == nil && dev.Instance() != nil {
+	if dev, err := config.Tariffs().ByName(ref); err == nil && dev.Instance() != nil && dev.Instance().Type() != 0 {
 		return dev.Instance()
 	}
 	return nil

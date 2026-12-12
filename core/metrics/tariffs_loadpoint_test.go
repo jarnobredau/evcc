@@ -204,6 +204,37 @@ func TestConsumerLevelsByCircuit(t *testing.T) {
 	assert.InDelta(t, 0.35-0.12/3, res.Cost.AvgGrid, 1e-9)
 }
 
+// overlapping consumer meters with an own price never price more energy than home took from the grid
+func TestOverlappingConsumersOwnPrice(t *testing.T) {
+	for _, own := range []float64{0.05, -0.05} {
+		require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+		require.NoError(t, SetupSchema())
+
+		grid, home := testEntity(t, Grid, Grid), testEntity(t, Home, Home)
+		a, b := testEntity(t, Consumer, "a"), testEntity(t, Consumer, "b")
+
+		slot := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+		require.NoError(t, persist(grid, slot, 0.5, 0, nil, false))
+		require.NoError(t, persist(home, slot, 0.5, 0, nil, false))
+		require.NoError(t, persist(a, slot, 0.4, 0, nil, false))
+		require.NoError(t, persist(b, slot, 0.4, 0, nil, false))
+		require.NoError(t, PersistTariffs(slot, new(0.2), nil, nil, nil))
+		for _, e := range []entity{a, b} {
+			require.NoError(t, (&Collector{entity: e}).PersistGridTariff(slot, new(own), 0))
+		}
+
+		res, err := QueryFlow(slot, slot.Add(15*time.Minute))
+		require.NoError(t, err)
+		require.NotNil(t, res.Cost)
+		assert.InDelta(t, 0.5*own, res.Cost.Import, 1e-9, "own %v", own)
+		assert.InDelta(t, 0.5*own, findFlow(res, Grid, Home).Cost, 1e-9, "own %v", own)
+
+		// each consumer on its own pays its own price
+		byTitle := flowsByTitle(res)
+		assert.InDelta(t, 0.4*own, byTitle["a"].Flows[0].Cost, 1e-9, "own %v", own)
+	}
+}
+
 func TestOuterConsumerAfterBattery(t *testing.T) {
 	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
 	require.NoError(t, SetupSchema())

@@ -338,6 +338,26 @@ func TestLoadpointPlannerTariff(t *testing.T) {
 	assert.Equal(t, siteRates, site.loadpointRates(own, siteRates))
 }
 
+// an own tariff that failed to start falls back to the site tariffs everywhere, like a missing one
+func TestUnavailableOwnTariff(t *testing.T) {
+	config.Reset()
+	t.Cleanup(config.Reset)
+
+	failed := tariff.NewWrapper(t.Context(), "fixed", nil, errors.New("startup failed"))
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice(config.Named{Name: "heatpump"}, failed)))
+
+	planner := rateTariff{typ: api.TariffTypePriceForecast}
+	site := &Site{
+		log:     util.NewLogger("foo"),
+		tariffs: &tariff.Tariffs{Grid: fixedTariff(t, 0.35), Planner: planner},
+	}
+	lp := &Loadpoint{TariffRef: "heatpump"}
+
+	assert.Nil(t, site.ownGridTariff(lp))
+	assert.Equal(t, site.GetTariff(api.TariffUsageGrid), site.loadpointGridTariff(lp))
+	assert.Equal(t, api.Tariff(planner), site.loadpointPlannerTariff(lp))
+}
+
 func TestSmartCostActiveOwnTariff(t *testing.T) {
 	config.Reset()
 	t.Cleanup(config.Reset)

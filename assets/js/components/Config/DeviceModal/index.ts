@@ -397,6 +397,11 @@ export function createDeviceUtils(deviceType: DeviceType) {
   };
 }
 
+// automatic cleanup of a dialog's new tariff keeps it once anything uses it, e.g. a save in another tab
+export function removeUnusedTariff(name: string) {
+  return api.delete(`config/devices/tariff/${name.slice(3)}`, { params: { unused: 1 } });
+}
+
 // keepalive outlives the page, unlike axios. Tariffs a save already assigned are kept.
 export function discardTariffs(names: string[]) {
   for (const name of names) {

@@ -586,15 +586,25 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 		acc.book(s, i, slices.Index(flowSinks, Loadpoint), pool[i]-(homeSink[i]-innerSink[i]))
 	}
 
+	// consumer meters inside may overlap, together they price at most the inner home energy
 	var tracked float64
 	for _, se := range slotEntities {
+		if se.Group != Loadpoint && !outer(se) {
+			tracked += se.energy
+		}
+	}
+	overlap := 1.0
+	if tracked > innerHome && tracked > 0 {
+		overlap = innerHome / tracked
+	}
+
+	for _, se := range slotEntities {
 		ls := lps[se.Id]
-		to, sink, energy := Loadpoint, sinks[ls.level], levels[ls.level]
+		to, sink, energy, scale := Loadpoint, sinks[ls.level], levels[ls.level], 1.0
 		if se.Group != Loadpoint {
 			to = Home
 			if !outer(se) {
-				sink, energy = innerSink, innerHome
-				tracked += se.energy
+				sink, energy, scale = innerSink, innerHome, overlap
 			}
 		}
 
@@ -602,9 +612,9 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 		if ls.grid != nil && s.Grid != nil && energy > 0 {
 			d := se.energy * sink[gi] / energy * (*ls.grid - *s.Grid)
 			se.Flows[gi].Cost += d
-			acc.Flows[gi][slices.Index(flowSinks, to)].Cost += d
-			delta += d
-			baseline += se.energy * (*ls.grid - *s.Grid)
+			acc.Flows[gi][slices.Index(flowSinks, to)].Cost += d * scale
+			delta += d * scale
+			baseline += se.energy * scale * (*ls.grid - *s.Grid)
 		}
 	}
 	acc.Others.share(s, max(0, innerHome-tracked), innerSink, innerHome)

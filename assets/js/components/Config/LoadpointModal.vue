@@ -658,7 +658,13 @@ import DeviceRefBox from "./DeviceRefBox.vue";
 import NewDeviceButton from "./NewDeviceButton.vue";
 import InvalidReferenceAlert from "./InvalidReferenceAlert.vue";
 import CreateFlowStatus from "./CreateFlowStatus.vue";
-import { handleError, customChargerName, createDeviceUtils, discardTariffs } from "./DeviceModal";
+import {
+	handleError,
+	customChargerName,
+	createDeviceUtils,
+	discardTariffs,
+	removeUnusedTariff,
+} from "./DeviceModal";
 import { getModal, openModal, replaceModal, closeModal } from "@/configModal";
 import {
 	CHARGE_MODE,
@@ -1236,7 +1242,7 @@ export default {
 			const names = this.createdTariffs.filter((name) => name !== keep);
 			this.createdTariffs = [];
 			for (const name of names) {
-				await this.removeDevice("tariff", parseInt(name.slice(3)));
+				await removeUnusedTariff(name).catch(console.error);
 			}
 		},
 		revertCreatedTariff() {

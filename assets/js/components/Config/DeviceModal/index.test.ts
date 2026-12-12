@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
-import { applyDefaultsFromTemplate, createServiceEndpoints, type TemplateParam } from "./index";
+import { describe, expect, it, vi } from "vite-plus/test";
+import api from "@/api";
+import {
+  applyDefaultsFromTemplate,
+  createServiceEndpoints,
+  removeUnusedTariff,
+  type TemplateParam,
+} from "./index";
 
 const buildParam = (name: string, service?: string, required = false): TemplateParam => ({
   Name: name,
@@ -162,5 +168,14 @@ describe("applyDefaultsFromTemplate", () => {
     const values: Record<string, any> = {};
     applyDefaultsFromTemplate(params, values as any);
     expect(values["device_id"]).toBe("0");
+  });
+});
+
+describe("removeUnusedTariff", () => {
+  it("asks the server to keep a tariff that is in use", async () => {
+    const del = vi.spyOn(api, "delete").mockResolvedValue({ status: 204 });
+    await removeUnusedTariff("db:7");
+    expect(del).toHaveBeenCalledWith("config/devices/tariff/7", { params: { unused: 1 } });
+    del.mockRestore();
   });
 });
