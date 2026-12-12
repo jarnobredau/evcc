@@ -6,6 +6,7 @@
 		name="meter"
 		device-type="meter"
 		:is-sponsor="isSponsor"
+		:remote-enabled="remoteEnabled"
 		:modal-title="modalTitle"
 		:provide-template-options="provideTemplateOptions"
 		:initial-values="initialValues"
@@ -188,6 +189,7 @@ export default defineComponent({
 	},
 	props: {
 		isSponsor: Boolean,
+		remoteEnabled: Boolean,
 		circuits: { type: Array as PropType<ConfigCircuit[]>, default: () => [] },
 		consumerCircuits: {
 			type: Object as PropType<Record<string, string>>,

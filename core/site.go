@@ -47,7 +47,7 @@ const standbyPower = 10 // consider less than 10W as charger in standby
 // updater abstracts the Loadpoint implementation for testing
 type updater interface {
 	loadpoint.API
-	Update(sitePower, batteryPower float64, consumption, feedin api.Rates, batteryBuffered, batteryStart bool, greenShare float64, effectivePrice, effectiveCo2 *float64, dim *dimState)
+	Update(sitePower, batteryPower float64, consumption, feedin api.Rates, batteryBuffered, batteryStart bool, autarky float64, effectivePrice, effectiveCo2 *float64, dim *dimState)
 	activeSuggestion() *types.Suggestion
 }
 
@@ -132,6 +132,8 @@ type Site struct {
 	optimizer optimizerState // optimizer runs, cached results and suggestions
 
 	solarScaleCached func() (float64, error) // util.Cached wrapper around querySolarScale
+
+	homeExclusion *homeExclusion // home profile day exclusion of the current day, guarded by optimizerMu
 }
 
 // siteState is the site's cached measurement state, updated once per meter cycle
@@ -1449,7 +1451,7 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 	res := site.sitePower(state, totalChargePower, flexiblePower)
 	state = res.state
 
-	// retain the estimates for the api getters and the green share
+	// retain the estimates for the api getters and the source shares
 	if site.gridMeter == nil || site.pvMeters == nil {
 		site.Lock()
 		site.gridPower, site.pvPower = state.gridPower, state.pvPower
@@ -1467,26 +1469,34 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 		}
 	}
 
+	// outer consumers are part of home but take their share in their level
+	innerHome := site.innerHomePower(homePower)
+
 	// add battery charging power to homePower to ignore all consumption which does not occur on loadpoints
 	// fix for: https://github.com/evcc-io/evcc/issues/11032
-	nonChargePower := homePower + max(0, -state.battery.Power)
-	greenShareHome := site.greenShare(0, homePower)
-	greenShareLoadpoints := site.greenShare(nonChargePower, nonChargePower+totalChargePower)
-	shares := site.loadpointGreenShares(nonChargePower)
+	nonChargePower := innerHome + max(0, -state.battery.Power)
+	pvShareHome, batteryShareHome := site.sourceShares(0, innerHome)
+	pvShareLoadpoints, batteryShareLoadpoints := site.sourceShares(nonChargePower, nonChargePower+totalChargePower)
+	shares := site.loadpointSourceShares(nonChargePower)
+	loadpoints := site.loadpointsShare(shares, sourceShare{pvShareLoadpoints, batteryShareLoadpoints})
+	autarkyLoadpoints := autarky(loadpoints.pv, loadpoints.battery, state.battery.PvShare)
 
 	// TODO
 	if lp != nil {
+		s := shares[lp]
 		lp.Update(
 			site.loadpointSitePower(lp, res), state.battery.Power, site.loadpointRates(lp, consumption), feedin, res.batteryBuffered, res.batteryStart,
-			shares[lp], site.effectivePrice(site.loadpointGridTariff(lp), shares[lp]), site.effectiveCo2(shares[lp]),
+			autarky(s.pv, s.battery, state.battery.PvShare),
+			site.effectivePrice(site.loadpointGridTariff(lp), s.pv, s.battery, state.battery.Price),
+			site.effectiveCo2(s.pv, s.battery, state.battery.Co2),
 			site.dimState,
 		)
 	}
 
-	site.publishTariffs(greenShareHome, greenShareLoadpoints, shares)
+	site.publishTariffs(pvShareHome, batteryShareHome, loadpoints.pv, loadpoints.battery, shares)
 
 	if telemetry.Enabled() && totalChargePower > standbyPower {
-		go telemetry.UpdateChargeProgress(site.log, totalChargePower, greenShareLoadpoints, len(site.activeLoadpoints()))
+		go telemetry.UpdateChargeProgress(site.log, totalChargePower, autarkyLoadpoints, len(site.activeLoadpoints()))
 	}
 }
 
@@ -1549,7 +1559,7 @@ func (site *Site) prepare() {
 	}
 
 	site.publishVehicles()
-	site.publishTariffs(0, 0, nil)
+	site.publishTariffs(0, 0, 0, 0, nil)
 	vehicle.Publish = site.publishVehicles
 	vehicle.Owner = site.coordinator.Owner
 }

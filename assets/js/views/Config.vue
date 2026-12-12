@@ -555,11 +555,13 @@
 				/>
 				<VehicleModal
 					:is-sponsor="isSponsor"
+					:remote-enabled="remoteEnabled"
 					@vehicle-changed="vehicleChanged"
 					@disable="({ id, disable }) => handleDisable('vehicle', id, disable)"
 				/>
 				<MeterModal
 					:is-sponsor="isSponsor"
+					:remote-enabled="remoteEnabled"
 					:circuits="circuits"
 					:consumer-circuits="site.consumerCircuits"
 					@changed="meterChanged"
@@ -572,6 +574,7 @@
 				/>
 				<ChargerModal
 					:is-sponsor="isSponsor"
+					:remote-enabled="remoteEnabled"
 					:ocpp="ocpp"
 					:has-device-error="hasDeviceError"
 					@changed="chargerChanged"
@@ -580,6 +583,7 @@
 					name="subcharger"
 					hide-disable
 					:is-sponsor="isSponsor"
+					:remote-enabled="remoteEnabled"
 					:ocpp="ocpp"
 					:has-device-error="hasDeviceError"
 					@changed="chargerChanged"
@@ -1381,6 +1385,9 @@ export default defineComponent({
 		},
 		sponsor() {
 			return store.state?.sponsor;
+		},
+		remoteEnabled(): boolean {
+			return Boolean(this.remote?.config?.enabled);
 		},
 		isSponsor(): boolean {
 			return !!this.sponsor?.status?.name;

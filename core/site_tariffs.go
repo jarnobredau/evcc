@@ -67,20 +67,16 @@ func forecastRates(rr api.Rates) forecastSeries {
 	})
 }
 
-// greenShare returns
-//   - the current green share, calculated for the part of the consumption between powerFrom and powerTo
-//     the consumption below powerFrom will get the available green power first
-func (site *Site) greenShare(powerFrom float64, powerTo float64) float64 {
-	state := site.state()
-
-	greenPower := math.Max(0, state.pvPower) + math.Max(0, state.battery.Power)
-	greenPowerAvailable := math.Max(0, greenPower-powerFrom)
+// coveredShare returns the part of the consumption between powerFrom and powerTo that the
+// available power covers. The consumption below powerFrom gets the available power first.
+func coveredShare(available, powerFrom, powerTo float64) float64 {
+	available = math.Max(0, available-powerFrom)
 
 	power := powerTo - powerFrom
-	share := math.Min(greenPowerAvailable, power) / power
+	share := math.Min(available, power) / power
 
 	if math.IsNaN(share) {
-		if greenPowerAvailable > 0 {
+		if available > 0 {
 			share = 1
 		} else {
 			share = 0
@@ -90,18 +86,47 @@ func (site *Site) greenShare(powerFrom float64, powerTo float64) float64 {
 	return share
 }
 
+// sourceShares returns the share of the consumption between powerFrom and powerTo that PV covers
+// and the share the battery covers. PV comes before the battery, as in the energy attribution.
+func (site *Site) sourceShares(powerFrom float64, powerTo float64) (pv, battery float64) {
+	state := site.state()
+	pvPower := math.Max(0, state.pvPower)
+
+	pv = coveredShare(pvPower, powerFrom, powerTo)
+	covered := coveredShare(pvPower+math.Max(0, state.battery.Power), powerFrom, powerTo)
+
+	return pv, covered - pv
+}
+
+// autarky returns the share of a consumption covered by PV, directly or via the battery.
+// stock is the PV share of the stored energy, an unknown stock counts as PV.
+func autarky(pv, battery float64, stock *float64) float64 {
+	if stock == nil {
+		return pv + battery
+	}
+	return pv + battery**stock
+}
+
 // effectivePrice calculates the real energy price based on self-produced and grid-imported energy.
-func (site *Site) effectivePrice(grid api.Tariff, greenShare float64) *float64 {
-	price, err := tariff.Now(grid)
+// Battery energy costs the price of the stored energy, or the feed-in price like PV while that is unknown.
+func (site *Site) effectivePrice(gridTariff api.Tariff, pvShare, batteryShare float64, battery *float64) *float64 {
+	grid, err := tariff.Now(gridTariff)
 	if err != nil {
 		return nil
 	}
-	// self-produced energy costs the feed-in price it does not earn
+
 	feedin, err := tariff.Now(site.GetTariff(api.TariffUsageFeedIn))
 	if err != nil {
 		feedin = 0
 	}
-	return new(price*(1-greenShare) + feedin*greenShare)
+
+	batteryPrice := feedin
+	if battery != nil {
+		batteryPrice = *battery
+	}
+
+	effPrice := grid*(1-pvShare-batteryShare) + feedin*pvShare + batteryPrice*batteryShare
+	return &effPrice
 }
 
 // loadpointGridTariff returns the loadpoint's own grid tariff, or the site grid tariff if none is set.
@@ -270,10 +295,15 @@ func (site *Site) loadpointLevel(gen api.Circuit, lp tariffLoad) int {
 	return meterLevel(gen, lp.GetCircuit(), gen == nil && site.ownGridTariff(lp) != nil)
 }
 
-// loadpointGreenShares splits the green power left after nonChargePower between the loadpoints by meter
+// sourceShare is the part of a consumption covered by PV and by the battery
+type sourceShare struct {
+	pv, battery float64
+}
+
+// loadpointSourceShares splits the PV and battery power left after nonChargePower between the loadpoints by meter
 // level. Home and the circuit with PV and battery come first, each level further out gets what is left.
-// Consumer meters in an outer circuit leave the home power and take their level's share.
-func (site *Site) loadpointGreenShares(nonChargePower float64) map[loadpoint.API]float64 {
+// Consumer meters in an outer circuit take their level's share, nonChargePower excludes them (innerHomePower).
+func (site *Site) loadpointSourceShares(nonChargePower float64) map[loadpoint.API]sourceShare {
 	gen := siteGenerationCircuit()
 	levels := make(map[loadpoint.API]int)
 	power := make(map[int]float64)
@@ -284,26 +314,60 @@ func (site *Site) loadpointGreenShares(nonChargePower float64) map[loadpoint.API
 		power[level] += max(0, lp.GetChargePower())
 	}
 
-	for _, c := range site.consumerLoads {
-		if level := site.loadpointLevel(gen, c); level > 0 {
-			power[level] += c.power
-			nonChargePower -= c.power
-		}
+	for level, p := range site.outerConsumerPower(gen) {
+		power[level] += p
 	}
 
-	shares := make(map[int]float64, len(power))
+	shares := make(map[int]sourceShare, len(power))
 	from := max(0, nonChargePower)
 	for _, level := range slices.Sorted(maps.Keys(power)) {
-		shares[level] = site.greenShare(from, from+power[level])
+		pv, battery := site.sourceShares(from, from+power[level])
+		shares[level] = sourceShare{pv, battery}
 		from += power[level]
 	}
 
-	return lo.MapValues(levels, func(level int, _ loadpoint.API) float64 { return shares[level] })
+	return lo.MapValues(levels, func(level int, _ loadpoint.API) sourceShare { return shares[level] })
 }
 
-// loadpointsPrice returns the current effective price of the charging loadpoints, weighted by their
-// charge power. Without charging it is the site grid price, an average of idle tariffs nobody pays.
-func (site *Site) loadpointsPrice(shares map[loadpoint.API]float64, idleShare float64) *float64 {
+// outerConsumerPower returns the power of the consumer meters in an outer circuit by meter level
+func (site *Site) outerConsumerPower(gen api.Circuit) map[int]float64 {
+	res := make(map[int]float64)
+	for _, c := range site.consumerLoads {
+		if level := site.loadpointLevel(gen, c); level > 0 {
+			res[level] += c.power
+		}
+	}
+	return res
+}
+
+// innerHomePower returns the home power without the consumer meters in an outer circuit
+func (site *Site) innerHomePower(homePower float64) float64 {
+	return max(0, homePower-lo.Sum(lo.Values(site.outerConsumerPower(siteGenerationCircuit()))))
+}
+
+// loadpointsShare returns the charging loadpoints' source share weighted by charge power, idle without charging.
+// Outer consumers shift the levels, so it can differ from the share of all charge power after nonChargePower.
+func (site *Site) loadpointsShare(shares map[loadpoint.API]sourceShare, idle sourceShare) sourceShare {
+	var res sourceShare
+	var weights float64
+
+	for _, lp := range site.activeLoadpoints() {
+		power := max(0, lp.GetChargePower())
+		res.pv += shares[lp].pv * power
+		res.battery += shares[lp].battery * power
+		weights += power
+	}
+
+	if weights == 0 {
+		return idle
+	}
+
+	return sourceShare{res.pv / weights, res.battery / weights}
+}
+
+// loadpointsPrice returns the effective price of the charging loadpoints, weighted by their
+// charge power. Without charging it is the site price, an average of idle tariffs nobody pays.
+func (site *Site) loadpointsPrice(shares map[loadpoint.API]sourceShare, idle sourceShare, battery *float64) *float64 {
 	var sum, weights float64
 
 	for _, lp := range site.activeLoadpoints() {
@@ -311,8 +375,8 @@ func (site *Site) loadpointsPrice(shares map[loadpoint.API]float64, idleShare fl
 		if power == 0 {
 			continue
 		}
-		if price := site.effectivePrice(site.loadpointGridTariff(lp), shares[lp]); price != nil {
-			sum += *price * power
+		if v := site.effectivePrice(site.loadpointGridTariff(lp), shares[lp].pv, shares[lp].battery, battery); v != nil {
+			sum += *v * power
 			weights += power
 		}
 	}
@@ -321,21 +385,28 @@ func (site *Site) loadpointsPrice(shares map[loadpoint.API]float64, idleShare fl
 		return new(sum / weights)
 	}
 
-	return site.effectivePrice(site.GetTariff(api.TariffUsageGrid), idleShare)
+	return site.effectivePrice(site.GetTariff(api.TariffUsageGrid), idle.pv, idle.battery, battery)
 }
 
 // effectiveCo2 calculates the amount of emitted co2 based on self-produced and grid-imported energy.
-func (site *Site) effectiveCo2(greenShare float64) *float64 {
-	if co2, err := tariff.Now(site.GetTariff(api.TariffUsageCo2)); err == nil {
-		effCo2 := co2 * (1 - greenShare)
-		return &effCo2
+// Battery energy carries the CO2 of the stored energy, or none like PV while that is unknown.
+func (site *Site) effectiveCo2(pvShare, batteryShare float64, battery *float64) *float64 {
+	co2, err := tariff.Now(site.GetTariff(api.TariffUsageCo2))
+	if err != nil {
+		return nil
 	}
-	return nil
+
+	effCo2 := co2 * (1 - pvShare - batteryShare)
+	if battery != nil {
+		effCo2 += *battery * batteryShare
+	}
+	return &effCo2
 }
 
-func (site *Site) publishTariffs(greenShareHome, greenShareLoadpoints float64, shares map[loadpoint.API]float64) {
-	site.publish(keys.GreenShareHome, greenShareHome)
-	site.publish(keys.GreenShareLoadpoints, greenShareLoadpoints)
+func (site *Site) publishTariffs(pvShareHome, batteryShareHome, pvShareLoadpoints, batteryShareLoadpoints float64, shares map[loadpoint.API]sourceShare) {
+	battery := site.state().battery
+	site.publish(keys.AutarkyHome, autarky(pvShareHome, batteryShareHome, battery.PvShare))
+	site.publish(keys.AutarkyLoadpoints, autarky(pvShareLoadpoints, batteryShareLoadpoints, battery.PvShare))
 
 	if v, err := tariff.Now(site.GetTariff(api.TariffUsageGrid)); err == nil {
 		site.publish(keys.TariffGrid, v)
@@ -352,16 +423,16 @@ func (site *Site) publishTariffs(greenShareHome, greenShareLoadpoints float64, s
 	if v, err := tariff.Now(site.GetTariff(api.TariffUsageTemperature)); err == nil {
 		site.publish(keys.TariffTemperature, v)
 	}
-	if v := site.effectivePrice(site.GetTariff(api.TariffUsageGrid), greenShareHome); v != nil {
+	if v := site.effectivePrice(site.GetTariff(api.TariffUsageGrid), pvShareHome, batteryShareHome, battery.Price); v != nil {
 		site.publish(keys.TariffPriceHome, v)
 	}
-	if v := site.effectiveCo2(greenShareHome); v != nil {
+	if v := site.effectiveCo2(pvShareHome, batteryShareHome, battery.Co2); v != nil {
 		site.publish(keys.TariffCo2Home, v)
 	}
-	if v := site.loadpointsPrice(shares, greenShareLoadpoints); v != nil {
+	if v := site.loadpointsPrice(shares, sourceShare{pvShareLoadpoints, batteryShareLoadpoints}, battery.Price); v != nil {
 		site.publish(keys.TariffPriceLoadpoints, v)
 	}
-	if v := site.effectiveCo2(greenShareLoadpoints); v != nil {
+	if v := site.effectiveCo2(pvShareLoadpoints, batteryShareLoadpoints, battery.Co2); v != nil {
 		site.publish(keys.TariffCo2Loadpoints, v)
 	}
 

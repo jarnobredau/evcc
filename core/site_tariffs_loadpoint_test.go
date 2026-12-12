@@ -53,54 +53,61 @@ func TestLoadpointGridTariff(t *testing.T) {
 	plain := &Loadpoint{circuit: &circuitStub{}}
 	missing := &Loadpoint{TariffRef: "unknown"}
 
-	price := func(lp *Loadpoint, greenShare float64) float64 {
-		p := site.effectivePrice(site.loadpointGridTariff(lp), greenShare)
+	price := func(lp *Loadpoint, pv, battery float64, stored *float64) float64 {
+		p := site.effectivePrice(site.loadpointGridTariff(lp), pv, battery, stored)
 		require.NotNil(t, p)
 		return *p
 	}
 
 	// own tariff replaces the site grid price and wins over the circuit's, self-produced energy keeps the feed-in price
-	assert.InDelta(t, 0.23, price(own, 0), 1e-9)
-	assert.InDelta(t, 0.5*0.23+0.5*0.07, price(own, 0.5), 1e-9)
+	assert.InDelta(t, 0.23, price(own, 0, 0, nil), 1e-9)
+	assert.InDelta(t, 0.5*0.23+0.5*0.07, price(own, 0.5, 0, nil), 1e-9)
+
+	// battery energy costs the price of the stored energy, not the own tariff
+	assert.InDelta(t, 0.25*0.23+0.25*0.07+0.5*0.2, price(own, 0.25, 0.5, new(0.2)), 1e-9)
 
 	// without an own tariff the nearest circuit with a tariff applies
-	assert.InDelta(t, 0.23, price(inherited, 0), 1e-9)
+	assert.InDelta(t, 0.23, price(inherited, 0, 0, nil), 1e-9)
 
 	// without or with an unknown reference the site grid tariff applies, also in a circuit chain without tariff
-	assert.InDelta(t, 0.35, price(plain, 0), 1e-9)
-	assert.InDelta(t, 0.35, price(missing, 0), 1e-9)
+	assert.InDelta(t, 0.35, price(plain, 0, 0, nil), 1e-9)
+	assert.InDelta(t, 0.35, price(missing, 0, 0, nil), 1e-9)
 
 	// the house with PV and battery behind Z2 keeps the site tariff
 	house := &circuitStub{parent: root, generation: true}
 	inside := &Loadpoint{circuit: &circuitStub{parent: house}}
-	assert.InDelta(t, 0.35, price(inside, 0), 1e-9)
+	assert.InDelta(t, 0.35, price(inside, 0, 0, nil), 1e-9)
 
 	// the published loadpoint price follows the charging loadpoint
 	own.chargePower, plain.chargePower = 3000, 0
 	site.loadpoints = []*Loadpoint{own, nil, plain} // nil marks a disabled loadpoint
 
-	lpPrice := func(shares map[loadpoint.API]float64, idle float64) float64 {
-		p := site.loadpointsPrice(shares, idle)
+	lpPrice := func(shares map[loadpoint.API]sourceShare, idle sourceShare, stored *float64) float64 {
+		p := site.loadpointsPrice(shares, idle, stored)
 		require.NotNil(t, p)
 		return *p
 	}
-	assert.InDelta(t, 0.23, lpPrice(nil, 0), 1e-9)
+	assert.InDelta(t, 0.23, lpPrice(nil, sourceShare{}, nil), 1e-9)
 
 	// both charging: weighted by charge power
 	plain.chargePower = 1000
-	assert.InDelta(t, (3000*0.23+1000*0.35)/4000, lpPrice(nil, 0), 1e-9)
+	assert.InDelta(t, (3000*0.23+1000*0.35)/4000, lpPrice(nil, sourceShare{}, nil), 1e-9)
 
-	// each at its own green share, the plain one fully solar at the feed-in price
-	solarPlain := map[loadpoint.API]float64{plain: 1}
-	assert.InDelta(t, (3000*0.23+1000*0.07)/4000, lpPrice(solarPlain, 0), 1e-9)
+	// the same shares for both, battery energy at the stored price
+	same := map[loadpoint.API]sourceShare{own: {0.5, 0.25}, plain: {0.5, 0.25}}
+	assert.InDelta(t, 0.25*(3000*0.23+1000*0.35)/4000+0.5*0.07+0.25*0.2, lpPrice(same, sourceShare{}, new(0.2)), 1e-9)
 
-	// without charging the site grid price, not an average of idle tariffs
+	// each at its own share, the plain one fully solar at the feed-in price
+	solarPlain := map[loadpoint.API]sourceShare{plain: {pv: 1}}
+	assert.InDelta(t, (3000*0.23+1000*0.07)/4000, lpPrice(solarPlain, sourceShare{}, nil), 1e-9)
+
+	// without charging the site price, not an average of idle tariffs
 	own.chargePower, plain.chargePower = 0, 0
-	assert.InDelta(t, 0.35, lpPrice(nil, 0), 1e-9)
-	assert.InDelta(t, 0.5*0.35+0.5*0.07, lpPrice(nil, 0.5), 1e-9)
+	assert.InDelta(t, 0.35, lpPrice(nil, sourceShare{}, nil), 1e-9)
+	assert.InDelta(t, 0.25*0.35+0.5*0.07+0.25*0.2, lpPrice(nil, sourceShare{0.5, 0.25}, new(0.2)), 1e-9)
 }
 
-func TestLoadpointGreenShares(t *testing.T) {
+func TestLoadpointSourceShares(t *testing.T) {
 	config.Reset()
 	t.Cleanup(config.Reset)
 
@@ -117,20 +124,29 @@ func TestLoadpointGreenShares(t *testing.T) {
 	site.loadpoints = []*Loadpoint{heatpump, wallbox}
 
 	// 1 kW home, 2 kW pv left: the wallbox on the site tariff first, the heat pump gets nothing
-	shares := site.loadpointGreenShares(1000)
-	assert.InDelta(t, 1, shares[wallbox], 1e-9)
-	assert.InDelta(t, 0, shares[heatpump], 1e-9)
+	shares := site.loadpointSourceShares(1000)
+	assert.Equal(t, sourceShare{pv: 1}, shares[wallbox])
+	assert.Equal(t, sourceShare{}, shares[heatpump])
 
 	// 3 kW pv left: the heat pump gets the rest
 	site.pvPower = 4000
-	shares = site.loadpointGreenShares(1000)
-	assert.InDelta(t, 1, shares[wallbox], 1e-9)
-	assert.InDelta(t, 0.5, shares[heatpump], 1e-9)
+	shares = site.loadpointSourceShares(1000)
+	assert.Equal(t, sourceShare{pv: 1}, shares[wallbox])
+	assert.InDelta(t, 0.5, shares[heatpump].pv, 1e-9)
+
+	// battery after solar: home takes the pv, the wallbox the battery, the heat pump the rest of it and grid
+	site.pvPower, site.battery.Power = 1000, 2000
+	wallbox.chargePower = 1000
+	shares = site.loadpointSourceShares(1000)
+	assert.Equal(t, sourceShare{battery: 1}, shares[wallbox])
+	assert.InDelta(t, 0, shares[heatpump].pv, 1e-9)
+	assert.InDelta(t, 0.5, shares[heatpump].battery, 1e-9)
 
 	// only own tariff loadpoints: as before, all share what home leaves
+	site.pvPower, site.battery.Power = 4000, 0
 	wallbox.chargePower = 0
-	shares = site.loadpointGreenShares(1000)
-	assert.InDelta(t, 1, shares[heatpump], 1e-9)
+	shares = site.loadpointSourceShares(1000)
+	assert.InDelta(t, 1, shares[heatpump].pv, 1e-9)
 }
 
 func TestLoadpointLevelByCircuit(t *testing.T) {
@@ -211,10 +227,50 @@ func TestConsumerInCircuit(t *testing.T) {
 	site.pvPower = 3000
 	site.loadpoints = []*Loadpoint{wallbox}
 	site.consumerLoads = loads
-	assert.InDelta(t, 1, site.loadpointGreenShares(2500)[wallbox], 1e-9)
+	assert.InDelta(t, 1, site.loadpointSourceShares(site.innerHomePower(2500))[wallbox].pv, 1e-9)
 
 	// circuits sum the consumers with the loadpoints
 	assert.Len(t, site.circuitLoads(), 3)
+}
+
+func TestLoadpointsShareWithConsumers(t *testing.T) {
+	config.Reset()
+	t.Cleanup(config.Reset)
+
+	z1 := &circuitStub{}
+	house := &circuitStub{parent: z1, generation: true}
+	heat := &circuitStub{parent: z1}
+	for name, c := range map[string]api.Circuit{"z1": z1, "house": house, "heat": heat} {
+		require.NoError(t, config.Circuits().Add(config.NewStaticDevice(config.Named{Name: name}, c)))
+	}
+
+	site := &Site{log: util.NewLogger("foo")}
+	site.pvPower, site.battery.Power = 3000, 1000
+
+	wallbox := &Loadpoint{circuit: house, chargePower: 2000}
+	heatpump := &Loadpoint{circuit: heat, chargePower: 1000}
+	site.loadpoints = []*Loadpoint{wallbox, heatpump}
+
+	// without outer consumers the levels add up to the share of all charging after nonChargePower
+	pv, battery := site.sourceShares(2500, 2500+3000)
+	agg := site.loadpointsShare(site.loadpointSourceShares(2500), sourceShare{})
+	assert.InDelta(t, pv, agg.pv, 1e-9)
+	assert.InDelta(t, battery, agg.battery, 1e-9)
+
+	// 3 kW solar, 1 kW house: home covers the house only, the outer 2 kW sauna and 1 kW heat pump share the 2 kW left
+	site.battery.Power = 0
+	site.loadpoints = []*Loadpoint{heatpump}
+	site.consumerLoads = []consumerLoad{{ref: "sauna", circuit: heat, power: 2000}}
+	home := site.innerHomePower(3000)
+	assert.Equal(t, 1000.0, home)
+	shares := site.loadpointSourceShares(home)
+	assert.InDelta(t, 2.0/3, shares[heatpump].pv, 1e-9)
+	assert.Equal(t, shares[heatpump], site.loadpointsShare(shares, sourceShare{}))
+
+	// a 1 kW wallbox inside comes first, the sauna counts for its level but not for the loadpoints
+	wallbox.chargePower = 1000
+	site.loadpoints = []*Loadpoint{wallbox, heatpump}
+	assert.InDelta(t, (1000*1+1000*1.0/3)/2000, site.loadpointsShare(site.loadpointSourceShares(home), sourceShare{}).pv, 1e-9)
 }
 
 // rateTariff is a tariff with given rates and type
