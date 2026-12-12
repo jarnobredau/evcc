@@ -414,19 +414,12 @@ func stockAt(ts time.Time) (batStock, error) {
 		return stock, nil
 	}
 
-	slots, err := sinkSlots(from, ts)
+	// the same attribution as the history, outer consumers come after the battery
+	acc, err := accumulate(from, ts, stock)
 	if err != nil {
 		return batStock{}, err
 	}
-	for _, s := range slots {
-		stock.discharge(&s)
-		attribute(s, func(from, to string, energy float64) {
-			if to == Battery {
-				stock.charge(s, from, energy)
-			}
-		})
-	}
-	return stock, nil
+	return acc.Battery, nil
 }
 
 // BatteryValue returns the average price per kWh, the CO2 in g/kWh and the pv
@@ -524,7 +517,7 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 	outer := func(se slotEnergy) bool { return se.Group != Loadpoint && lps[se.Id].level > 0 }
 
 	// the slot's loadpoints add up to their sink, by meter level own energy reaches inner levels first
-	levels := make(map[int]float64)
+	levels, outerLevels := make(map[int]float64), make(map[int]float64)
 	var outerHome float64
 	for _, se := range slotEntities {
 		if se.Group == Loadpoint {
@@ -534,6 +527,7 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 			}
 		} else if se.energy > 0 && outer(se) {
 			levels[lps[se.Id].level] += se.energy
+			outerLevels[lps[se.Id].level] += se.energy
 			outerHome += se.energy
 		}
 	}
@@ -542,22 +536,24 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 	// Consumption a slot's sources cannot cover (meter mismatch, coarse
 	// counters) stays out of the cost model on both sides.
 	var consumption, gridToConsumption, batteryToConsumption float64
-	var homeSink, lpSink [3]float64 // per flowSources entry
+	var innerSink, pool [3]float64 // per flowSources entry
 	acc.Battery.discharge(&s)
-	attribute(s, func(from, to string, energy float64) {
-		i, j := slices.Index(flowSources, from), slices.Index(flowSinks, to)
-		if acc.each != nil {
-			acc.each(s.Ts, i, j, energy)
-		}
-		f := &acc.Flows[i][j]
+
+	// outer consumers count as home but, like the loadpoints, get energy after the battery charged
+	moved := min(outerHome, s.Home)
+	split := s
+	split.Home -= moved
+	split.Loadpoint += moved
+
+	attribute(split, func(from, to string, energy float64) {
+		i := slices.Index(flowSources, from)
 		if to != Home && to != Loadpoint {
-			f.Energy += energy
+			acc.book(s, i, slices.Index(flowSinks, to), energy)
 			if to == Battery {
 				acc.Battery.charge(s, from, energy)
 			}
 			return
 		}
-		f.add(s, from, energy)
 		consumption += energy
 		switch from {
 		case Grid:
@@ -566,26 +562,29 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 			batteryToConsumption += energy
 		}
 		if to == Home {
-			homeSink[i] += energy
+			innerSink[i] += energy
 		} else {
-			lpSink[i] += energy
+			pool[i] += energy
 		}
 	})
 
 	gi := slices.Index(flowSources, Grid)
 	var delta, baseline float64 // grid import cost and reference price difference of own prices
 
-	// outer consumers hand their part of the home sink to the levels
-	innerHome, innerSink, pool := s.Home, homeSink, lpSink
-	if outerHome > 0 {
-		innerHome = max(0, s.Home-outerHome)
-		parts := splitSink(homeSink, map[int]float64{0: innerHome, 1: outerHome})
-		innerSink = parts[0]
-		for i := range pool {
-			pool[i] += parts[1][i]
+	innerHome := s.Home - moved
+	sinks := splitSink(pool, levels)
+
+	// the home and loadpoint flows follow the levels, the outer consumers' parts go to home
+	homeSink := innerSink
+	for level, part := range sinks {
+		for i := range part {
+			homeSink[i] += part[i] * outerLevels[level] / levels[level]
 		}
 	}
-	sinks := splitSink(pool, levels)
+	for i := range flowSources {
+		acc.book(s, i, slices.Index(flowSinks, Home), homeSink[i])
+		acc.book(s, i, slices.Index(flowSinks, Loadpoint), pool[i]-(homeSink[i]-innerSink[i]))
+	}
 
 	var tracked float64
 	for _, se := range slotEntities {
@@ -632,6 +631,21 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 
 	if delta != 0 {
 		acc.deltas[s.Ts] = delta
+	}
+}
+
+// book adds energy from flowSources[i] to flowSinks[j], home and loadpoints at the slot's prices
+func (acc *flowAcc) book(s flowSlot, i, j int, energy float64) {
+	if energy <= 0 {
+		return
+	}
+	if acc.each != nil {
+		acc.each(s.Ts, i, j, energy)
+	}
+	if to := flowSinks[j]; to == Home || to == Loadpoint {
+		acc.Flows[i][j].add(s, flowSources[i], energy)
+	} else {
+		acc.Flows[i][j].Energy += energy
 	}
 }
 

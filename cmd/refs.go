@@ -197,7 +197,13 @@ func collectCircuitRefs(circuits iter.Seq[config.Named]) error {
 			Other     map[string]any `mapstructure:",remain"`
 		}
 
-		if err := util.DecodeOther(cc.Other, &refs); err != nil {
+		// custom circuits may reference devices inside their yaml
+		_, other, err := config.CustomDevice(cc.Type, cc.Other)
+		if err != nil {
+			return err
+		}
+
+		if err := util.DecodeOther(other, &refs); err != nil {
 			return err
 		}
 

@@ -71,6 +71,7 @@ type Site struct {
 
 	// meters
 	circuit        api.Circuit                // Circuit
+	genCircuit     api.Circuit                // circuit with PV and battery as of startup, like the circuit tree
 	hems           api.HEMS                   // HEMS (set by configureHEMS at boot)
 	gridMeter      config.Device[api.Meter]   // Grid usage meter
 	pvMeters       []config.Device[api.Meter] // PV generation meters
@@ -81,8 +82,9 @@ type Site struct {
 	curtailers     []config.Device[api.Curtailer]
 
 	// consumer meters in a circuit
-	consumerCircuits map[string]string // circuit ref by meter ref
-	consumerLoads    []consumerLoad    // last measured
+	consumerCircuits map[string]string      // circuit ref by meter ref
+	consumerLoads    []consumerLoad         // last measured
+	circuitRefs      map[string]api.Circuit // circuits by ref as of startup, like the circuit tree
 
 	// current HEMS dim decision, nil without HEMS statement
 	dimState *dimState
@@ -270,6 +272,8 @@ func (site *Site) Boot(log *util.Logger, loadpoints []*Loadpoint, tariffs *tarif
 	if c := circuit.Root(); c != nil {
 		site.circuit = c
 	}
+	site.genCircuit = siteGenerationCircuit()
+	site.circuitRefs = circuitsByRef()
 
 	// grid meter
 	if site.Meters.GridMeterRef != "" {
@@ -672,7 +676,14 @@ func (site *Site) publishLoadpoint(id int, key string, val any) {
 }
 
 func (site *Site) collectMeters(key string, meters []config.Device[api.Meter]) []types.Measurement {
+	mm, _ := site.collectMetersWithErrors(key, meters)
+	return mm
+}
+
+// collectMetersWithErrors is collectMeters, also returning each meter's power error
+func (site *Site) collectMetersWithErrors(key string, meters []config.Device[api.Meter]) ([]types.Measurement, []error) {
 	mm := make([]types.Measurement, len(meters))
+	errs := make([]error, len(meters))
 
 	fun := func(i int, dev config.Device[api.Meter]) {
 		meter := dev.Instance()
@@ -699,6 +710,7 @@ func (site *Site) collectMeters(key string, meters []config.Device[api.Meter]) [
 			mm[i].Power = power
 			site.log.DEBUG.Printf("%s %d power: %.0fW", key, i+1, power)
 		} else if !errors.Is(err, api.ErrNotAvailable) {
+			errs[i] = err
 			if b.Len() > 0 {
 				site.log.ERROR.Println("\n" + b.String())
 			}
@@ -733,7 +745,7 @@ func (site *Site) collectMeters(key string, meters []config.Device[api.Meter]) [
 	}
 	wg.Wait()
 
-	return mm
+	return mm, errs
 }
 
 // updatePvMeters updates pv meters. All measurements are optional.
@@ -1029,8 +1041,8 @@ func (site *Site) updateConsumerMeters() {
 		return
 	}
 
-	mm := site.collectMeters("consumer", site.consumerMeters)
-	site.consumerLoads = site.consumerCircuitLoads(site.consumerMeters, mm)
+	mm, errs := site.collectMetersWithErrors("consumer", site.consumerMeters)
+	site.consumerLoads = site.consumerCircuitLoads(site.consumerMeters, mm, errs)
 
 	site.addMeterEnergy(site.consumerMeters, mm)
 

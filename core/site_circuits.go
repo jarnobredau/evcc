@@ -47,20 +47,32 @@ func (c consumerLoad) GetMaxPhaseCurrent() float64 { return c.current }
 // GetTariffRef returns no own tariff, a consumer meter pays the tariff of its circuit
 func (c consumerLoad) GetTariffRef() string { return "" }
 
-// consumerCircuitLoads returns the measured consumer meters assigned to a circuit
-func (site *Site) consumerCircuitLoads(meters []config.Device[api.Meter], mm []types.Measurement) []consumerLoad {
+// circuitsByRef returns the configured circuits by reference
+func circuitsByRef() map[string]api.Circuit {
+	return lo.SliceToMap(config.Circuits().Devices(), func(dev config.Device[api.Circuit]) (string, api.Circuit) {
+		return dev.Config().Name, dev.Instance()
+	})
+}
+
+// consumerCircuitLoads returns the measured consumer meters assigned to a circuit. Like a loadpoint,
+// a meter failing to read keeps its last power, so the circuit does not count too little.
+func (site *Site) consumerCircuitLoads(meters []config.Device[api.Meter], mm []types.Measurement, errs []error) []consumerLoad {
 	circuits := site.GetConsumerCircuits()
+	last := lo.KeyBy(site.consumerLoads, func(c consumerLoad) string { return c.ref })
 
 	var res []consumerLoad
 	for i, m := range mm {
-		dev, err := config.Circuits().ByName(circuits[m.Name])
-		if err != nil || dev.Instance() == nil {
+		circuit := site.circuitRefs[circuits[m.Name]]
+		if circuit == nil {
 			continue
 		}
 		power := max(0, m.Power)
+		if errs[i] != nil {
+			power = last[m.Name].power
+		}
 		res = append(res, consumerLoad{
 			ref:     m.Name,
-			circuit: dev.Instance(),
+			circuit: circuit,
 			power:   power,
 			current: consumerCurrent(meters[i].Instance(), power),
 		})

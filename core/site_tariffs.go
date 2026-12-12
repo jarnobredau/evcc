@@ -304,7 +304,7 @@ type sourceShare struct {
 // level. Home and the circuit with PV and battery come first, each level further out gets what is left.
 // Consumer meters in an outer circuit take their level's share, nonChargePower excludes them (innerHomePower).
 func (site *Site) loadpointSourceShares(nonChargePower float64) map[loadpoint.API]sourceShare {
-	gen := siteGenerationCircuit()
+	gen := site.genCircuit
 	levels := make(map[loadpoint.API]int)
 	power := make(map[int]float64)
 
@@ -342,7 +342,7 @@ func (site *Site) outerConsumerPower(gen api.Circuit) map[int]float64 {
 
 // innerHomePower returns the home power without the consumer meters in an outer circuit
 func (site *Site) innerHomePower(homePower float64) float64 {
-	return max(0, homePower-lo.Sum(lo.Values(site.outerConsumerPower(siteGenerationCircuit()))))
+	return max(0, homePower-lo.Sum(lo.Values(site.outerConsumerPower(site.genCircuit))))
 }
 
 // loadpointsShare returns the charging loadpoints' source share weighted by charge power, idle without charging.
@@ -490,7 +490,7 @@ func (site *Site) persistTariffs() {
 		site.log.ERROR.Printf("persist tariffs: %v", err)
 	}
 
-	gen := siteGenerationCircuit()
+	gen := site.genCircuit
 	persist := func(col *metrics.Collector, load tariffLoad) {
 		own := site.ownGridTariff(load)
 		var price *float64

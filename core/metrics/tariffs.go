@@ -57,9 +57,12 @@ func DeleteTariffs(from, to time.Time, usage string) (int64, error) {
 			return tx.Where("ts >= ? AND ts < ?", from.Unix(), to.Unix())
 		}
 
-		// the loadpoints' own grid prices go with the grid price
+		// the loadpoints' own grid prices go with the grid price, their meter levels stay
 		if usage == "" || usage == "grid" {
-			if err := inRange().Delete(new(loadpointTariff)).Error; err != nil {
+			if err := inRange().Model(new(loadpointTariff)).Where("grid IS NOT NULL").Update("grid", gorm.Expr("NULL")).Error; err != nil {
+				return err
+			}
+			if err := inRange().Where("grid IS NULL AND level = 0").Delete(new(loadpointTariff)).Error; err != nil {
 				return err
 			}
 		}

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -203,10 +204,16 @@ func TestConsumerInCircuit(t *testing.T) {
 	}
 
 	site := &Site{
-		log:     util.NewLogger("foo"),
-		tariffs: &tariff.Tariffs{Grid: fixedTariff(t, 0.35)},
+		log:         util.NewLogger("foo"),
+		tariffs:     &tariff.Tariffs{Grid: fixedTariff(t, 0.35)},
+		genCircuit:  house,
+		circuitRefs: circuitsByRef(),
 	}
 	site.consumerCircuits = map[string]string{"sauna": "heat", "fridge": "garage", "gone": "missing"}
+
+	// an edited circuit gets a new instance, the consumer stays in the circuit tree of startup
+	require.NoError(t, config.Circuits().Delete("heat"))
+	require.NoError(t, config.Circuits().Add(config.NewStaticDevice[api.Circuit](config.Named{Name: "heat"}, &circuitStub{parent: z1})))
 
 	// only meters with an existing circuit count, the current is the highest phase, else the power on one phase
 	meter := func(name string, m api.Meter) config.Device[api.Meter] {
@@ -215,10 +222,22 @@ func TestConsumerInCircuit(t *testing.T) {
 	loads := site.consumerCircuitLoads(
 		[]config.Device[api.Meter]{meter("sauna", phaseMeter{2, -6, 3}), meter("fridge", struct{ api.Meter }{}), meter("gone", nil), meter("free", nil)},
 		[]types.Measurement{{Name: "sauna", Power: 1500}, {Name: "fridge", Power: 460}, {Name: "gone", Power: 9}, {Name: "free", Power: 9}},
+		make([]error, 4),
 	)
 	require.Len(t, loads, 2)
 	assert.Equal(t, consumerLoad{ref: "sauna", circuit: heat, power: 1500, current: 6}, loads[0])
 	assert.Equal(t, 2.0, loads[1].current)
+
+	// a failed read keeps the last power
+	site.consumerLoads = loads
+	failed := site.consumerCircuitLoads(
+		[]config.Device[api.Meter]{meter("fridge", struct{ api.Meter }{})},
+		[]types.Measurement{{Name: "fridge"}},
+		[]error{errors.New("timeout")},
+	)
+	require.Len(t, failed, 1)
+	assert.Equal(t, 460.0, failed[0].power)
+	assert.Equal(t, 2.0, failed[0].current)
 
 	assert.NotNil(t, site.ownGridTariff(loads[0]))
 
@@ -244,7 +263,7 @@ func TestLoadpointsShareWithConsumers(t *testing.T) {
 		require.NoError(t, config.Circuits().Add(config.NewStaticDevice(config.Named{Name: name}, c)))
 	}
 
-	site := &Site{log: util.NewLogger("foo")}
+	site := &Site{log: util.NewLogger("foo"), genCircuit: house}
 	site.pvPower, site.battery.Power = 3000, 1000
 
 	wallbox := &Loadpoint{circuit: house, chargePower: 2000}

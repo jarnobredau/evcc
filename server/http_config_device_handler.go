@@ -599,7 +599,13 @@ func circuitTariffRef(id int) string {
 	if err != nil {
 		return ""
 	}
-	ref, _ := dev.Config().Property("tariff").(string)
+	return circuitTariff(dev.Config())
+}
+
+// circuitTariff returns the tariff reference of a circuit config, including one inside custom yaml
+func circuitTariff(conf config.Named) string {
+	_, other, _ := config.CustomDevice(conf.Type, conf.Other)
+	ref, _ := config.Named{Other: other}.Property("tariff").(string)
 	return ref
 }
 
@@ -660,7 +666,7 @@ func tariffInUse(name, except string) bool {
 	}
 
 	for _, dev := range config.Circuits().Devices() {
-		if conf := dev.Config(); conf.Name != except && conf.Property("tariff") == name {
+		if conf := dev.Config(); conf.Name != except && circuitTariff(conf) == name {
 			return true
 		}
 	}
@@ -895,6 +901,12 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 			err = deleteDevice(id, config.Hems())
 
 		case templates.Tariff:
+			// a dialog discarding its new tariffs must keep one that a save assigned meanwhile
+			if r.URL.Query().Has("unused") && tariffInUse(config.NameForID(id), "") {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+
 			err = deleteDevice(id, config.Tariffs())
 
 			// cleanup references

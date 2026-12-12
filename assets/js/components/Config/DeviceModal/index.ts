@@ -397,10 +397,13 @@ export function createDeviceUtils(deviceType: DeviceType) {
   };
 }
 
-// keepalive outlives the page, unlike axios
+// keepalive outlives the page, unlike axios. Tariffs a save already assigned are kept.
 export function discardTariffs(names: string[]) {
   for (const name of names) {
-    const url = api.getUri({ url: `config/devices/tariff/${name.slice(3)}` });
+    const url = api.getUri({
+      url: `config/devices/tariff/${name.slice(3)}`,
+      params: { unused: 1 },
+    });
     fetch(url, { method: "DELETE", keepalive: true }).catch(console.error);
   }
 }
