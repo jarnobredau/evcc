@@ -86,6 +86,20 @@ func (site *Site) updateBatteryMode(batteryGridChargeActive, batteryGridDischarg
 		batteryMode = api.BatteryHoldDischarge
 	}
 
+	// A lost acknowledgement can leave the gateway in a different mode even
+	// when the requested mode matches the last confirmed site mode.
+	if batteryMode == api.BatteryUnknown && batteryModeModified(site.batteryMode) {
+		for _, applied := range site.batteryModeApplied {
+			if applied == api.BatteryUnknown {
+				batteryMode = site.batteryMode
+				break
+			}
+		}
+	}
+
+	idle := batteryMode == api.BatteryUnknown && !batteryModeModified(site.batteryMode)
+	site.restoreBatteryOverrides(idle)
+
 	// NOTE: applyBatteryMode is always called when charge or discharge mode is active to
 	// validate max soc / min soc reserve
 	if modeChanged := batteryMode != api.BatteryUnknown; modeChanged || site.batteryMode == api.BatteryCharge || site.batteryMode == api.BatteryDischarge {
@@ -99,6 +113,24 @@ func (site *Site) updateBatteryMode(batteryGridChargeActive, batteryGridDischarg
 	}
 
 	return site.batteryCircuitManaged() && previous != api.BatteryCharge && site.batteryMode == api.BatteryCharge
+}
+
+func (site *Site) restoreBatteryOverrides(idle bool) {
+	for _, dev := range site.batteryMeters {
+		meter := dev.Instance()
+		restorer, ok := api.Cap[api.BatteryModeRestorer](meter)
+		// A recovery-only meter must release its override even when other batteries are active.
+		if !ok || !idle && api.HasCap[api.BatteryController](meter) {
+			continue
+		}
+		released, err := restorer.RestoreBatteryMode()
+		if released || err != nil {
+			delete(site.batteryModeApplied, dev.Config().Name)
+		}
+		if err != nil {
+			site.log.ERROR.Printf("restore battery %s: %v", deviceTitleOrName(dev), err)
+		}
+	}
 }
 
 // requiredBatteryMode determines required battery mode based on grid charge/discharge and rate
@@ -390,6 +422,7 @@ func (site *Site) applyBatteryMode(mode api.BatteryMode) error {
 		deviceMode = applyMode
 
 		if err := batCtrl.SetBatteryMode(deviceMode); err != nil {
+			site.batteryModeApplied[name] = api.BatteryUnknown
 			if !errors.Is(err, api.ErrNotAvailable) {
 				return err
 			}

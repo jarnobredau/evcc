@@ -809,3 +809,76 @@ func TestFixedDemandModelledEnergyPlan(t *testing.T) {
 	lp.planEnergy = 5
 	assert.True(t, lp.fixedDemandModelled())
 }
+
+type recoverableBattery struct {
+	api.Meter
+	api.BatteryController
+	attempts int
+}
+
+func TestBatteryReappliesModeAfterLostAcknowledgement(t *testing.T) {
+	ctrl := batteryControllerMock(gomock.NewController(t))
+	bat := &recoverableBattery{BatteryController: ctrl}
+	site := &Site{
+		log:           util.NewLogger("battery"),
+		batteryMeters: []config.Device[api.Meter]{config.NewStaticDevice(config.Named{Name: "iq"}, api.Meter(bat))},
+	}
+	gomock.InOrder(
+		ctrl.EXPECT().SetBatteryMode(api.BatteryHoldDischarge),
+		ctrl.EXPECT().SetBatteryMode(api.BatteryCharge).Return(errors.New("response lost")),
+		ctrl.EXPECT().SetBatteryMode(api.BatteryHoldDischarge),
+	)
+	for _, mode := range []api.BatteryMode{api.BatteryHoldDischarge, api.BatteryCharge, api.BatteryHoldDischarge, api.BatteryHoldDischarge} {
+		assert.NoError(t, site.SetBatteryModeExternal(mode))
+		site.updateBatteryMode(false, false, api.Rate{})
+	}
+	assert.Zero(t, bat.attempts)
+	assert.Equal(t, api.BatteryHoldDischarge, site.batteryModeApplied["iq"])
+}
+
+func TestRecoveryOnlyBatteryWithActivePeer(t *testing.T) {
+	ctrl := batteryControllerMock(gomock.NewController(t))
+	disabled := &recoverableBattery{}
+	recoveryOnly := &struct {
+		api.Meter
+		api.BatteryModeRestorer
+	}{BatteryModeRestorer: disabled}
+	site := &Site{
+		log: util.NewLogger("battery"),
+		batteryMeters: []config.Device[api.Meter]{
+			config.NewStaticDevice(config.Named{Name: "disabled"}, api.Meter(recoveryOnly)),
+			config.NewStaticDevice(config.Named{Name: "active"}, api.Meter(&recoverableBattery{BatteryController: ctrl})),
+		},
+	}
+	ctrl.EXPECT().SetBatteryMode(api.BatteryCharge)
+	site.updateBatteryMode(true, false, api.Rate{})
+	site.updateBatteryMode(true, false, api.Rate{})
+	assert.Equal(t, 2, disabled.attempts)
+}
+
+func (b *recoverableBattery) RestoreBatteryMode() (bool, error) {
+	b.attempts++
+	if b.attempts == 1 {
+		return false, errors.New("gateway unavailable")
+	}
+	return true, nil
+}
+
+func TestIdleBatteryRetriesRecovery(t *testing.T) {
+	ctrl := batteryControllerMock(gomock.NewController(t))
+	bat := &recoverableBattery{BatteryController: ctrl}
+	site := &Site{
+		log:                util.NewLogger("battery"),
+		batteryMeters:      []config.Device[api.Meter]{config.NewStaticDevice(config.Named{Name: "iq"}, api.Meter(bat))},
+		batteryModeApplied: map[string]api.BatteryMode{"iq": api.BatteryHoldDischarge},
+	}
+	site.updateBatteryMode(false, false, api.Rate{})
+	assert.NotContains(t, site.batteryModeApplied, "iq") // a failed release leaves the gateway mode uncertain
+	site.updateBatteryMode(false, false, api.Rate{})
+	assert.Equal(t, 2, bat.attempts)
+	assert.NotContains(t, site.batteryModeApplied, "iq") // released override is applied again on demand
+	ctrl.EXPECT().SetBatteryMode(api.BatteryDischarge)
+	site.updateBatteryMode(false, true, api.Rate{})
+	site.updateBatteryMode(false, true, api.Rate{})
+	assert.Equal(t, 2, bat.attempts)
+}
