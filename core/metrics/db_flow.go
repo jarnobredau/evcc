@@ -239,9 +239,12 @@ func attribute(s flowSlot, add func(from, to string, energy float64)) {
 
 // flowEntity is a consumer or loadpoint priced on its own
 type flowEntity struct {
-	entity  `json:"-"`
-	Flows   [3]flowSum `json:"f"` // per flowSources entry
-	Metered float64    `json:"m"` // kWh, including slots the sources cannot cover
+	entity    `json:"-"`
+	Flows     [3]flowSum `json:"f"`            // per flowSources entry
+	Metered   float64    `json:"m"`            // kWh, including slots the sources cannot cover
+	OwnPrice  float64    `json:"op,omitempty"` // sum of the own grid price over the priced slots that have one
+	OwnSlots  float64    `json:"os,omitempty"`
+	OwnEnergy float64    `json:"oe,omitempty"` // consumption in those slots
 }
 
 // share gives the entity its energy in the sink's source split of the slot.
@@ -260,6 +263,9 @@ func (e *flowEntity) merge(o *flowEntity) {
 		e.Flows[i].merge(o.Flows[i])
 	}
 	e.Metered += o.Metered
+	e.OwnPrice += o.OwnPrice
+	e.OwnSlots += o.OwnSlots
+	e.OwnEnergy += o.OwnEnergy
 }
 
 // flowAcc is the unrounded attribution of a period. Periods add up, which
@@ -271,7 +277,6 @@ type flowAcc struct {
 	Others    flowEntity          `json:"others"`   // home minus the tracked consumers
 	Cost      FlowCost            `json:"cost"`     // AvgGrid holds the sum
 	CostSlots float64             `json:"costSlots"`
-	RefDelta  float64             `json:"refDelta,omitempty"`  // consumption at the loadpoints' own prices minus at the grid price
 	RefEnergy float64             `json:"refEnergy,omitempty"` // consumption of the priced slots
 	Co2       FlowCo2             `json:"co2"`                 // AvgCo2 holds the sum
 	Co2Slots  float64             `json:"co2Slots"`
@@ -304,7 +309,6 @@ func (a *flowAcc) merge(o *flowAcc) {
 	a.Cost.ExportEnergy += o.Cost.ExportEnergy
 	a.Cost.AvgGrid += o.Cost.AvgGrid
 	a.CostSlots += o.CostSlots
-	a.RefDelta += o.RefDelta
 	a.RefEnergy += o.RefEnergy
 
 	a.Co2.Consumption += o.Co2.Consumption
@@ -569,7 +573,7 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 	})
 
 	gi := slices.Index(flowSources, Grid)
-	var delta, baseline float64 // grid import cost and reference price difference of own prices
+	var delta float64 // grid import cost of own prices
 
 	innerHome := s.Home - moved
 	sinks := splitSink(pool, levels)
@@ -614,7 +618,7 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 			se.Flows[gi].Cost += d
 			acc.Flows[gi][slices.Index(flowSinks, to)].Cost += d * scale
 			delta += d * scale
-			baseline += se.energy * scale * (*ls.grid - *s.Grid)
+			se.OwnEnergy += se.energy * scale
 		}
 	}
 	acc.Others.share(s, max(0, innerHome-tracked), innerSink, innerHome)
@@ -623,8 +627,13 @@ func (acc *flowAcc) addSlot(s flowSlot, slotEntities []slotEnergy, lps map[int]l
 		acc.Cost.Import += s.GridIn**s.Grid + delta
 		acc.Cost.ImportEnergy += s.GridIn
 		acc.Cost.AvgGrid += *s.Grid
-		acc.RefDelta += baseline
 		acc.RefEnergy += s.Home + s.Loadpoint
+		for id, ls := range lps {
+			if e := acc.Entities[id]; e != nil && ls.grid != nil {
+				e.OwnPrice += *ls.grid
+				e.OwnSlots++
+			}
+		}
 		acc.CostSlots++
 		if s.FeedIn != nil {
 			acc.Cost.Export += s.GridOut * *s.FeedIn
@@ -742,9 +751,12 @@ func (a *flowAcc) result() (FlowResult, error) {
 	if a.CostSlots > 0 {
 		cost := a.Cost
 		cost.AvgGrid /= a.CostSlots
-		// the loadpoints' own prices enter the reference weighted by consumption
-		if a.RefEnergy > 0 {
-			cost.AvgGrid += a.RefDelta / a.RefEnergy
+		// a loadpoint with an own tariff compares with that tariff's average, weighted by its consumption
+		site := cost.AvgGrid
+		for _, e := range a.Entities {
+			if e.OwnSlots > 0 && a.RefEnergy > 0 {
+				cost.AvgGrid += e.OwnEnergy / a.RefEnergy * (e.OwnPrice/e.OwnSlots - site)
+			}
 		}
 		res.Cost = &cost
 	}

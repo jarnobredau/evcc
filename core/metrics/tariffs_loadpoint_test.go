@@ -88,6 +88,45 @@ func TestLoadpointGridPrice(t *testing.T) {
 	}
 }
 
+// a loadpoint with an own tariff is compared with that tariff's average, not the site's
+func TestOwnPriceReference(t *testing.T) {
+	for _, tc := range []struct {
+		own      [2]float64
+		expAvg   float64
+		expSaved float64
+	}{
+		{[2]float64{0.2, 0.2}, 0.2, 0},   // constant own tariff, a swinging site tariff saves nothing
+		{[2]float64{0.1, 0.3}, 0.2, 0.1}, // charging in the cheaper own slot is load shifting
+	} {
+		require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+		require.NoError(t, SetupSchema())
+
+		entities := make(map[string]entity)
+		for _, group := range []string{Grid, Home, Loadpoint} {
+			e := entity{Name: group, Group: group}
+			require.NoError(t, db.Instance.FirstOrCreate(&e, entity{Name: group}).Error)
+			entities[group] = e
+		}
+
+		base := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+		for i, site := range []float64{0.1, 0.5} {
+			ts := base.Add(time.Duration(i) * 15 * time.Minute)
+			energy := float64(1 - i) // the heat pump runs in the first slot only
+			require.NoError(t, persist(entities[Grid], ts, energy, 0, nil, false))
+			require.NoError(t, persist(entities[Home], ts, 0, 0, nil, false))
+			require.NoError(t, persist(entities[Loadpoint], ts, energy, 0, nil, false))
+			require.NoError(t, PersistTariffs(ts, &site, nil, nil, nil))
+			require.NoError(t, (&Collector{entity: entities[Loadpoint]}).PersistGridTariff(ts, new(tc.own[i]), 0))
+		}
+
+		res, err := QueryFlow(base, base.Add(30*time.Minute))
+		require.NoError(t, err)
+		require.NotNil(t, res.Cost)
+		assert.InDelta(t, tc.expAvg, res.Cost.AvgGrid, 1e-9, "own %v", tc.own)
+		assert.InDelta(t, tc.expSaved, res.Cost.AvgGrid*1-tc.own[0], 1e-9, "own %v", tc.own)
+	}
+}
+
 func testEntity(t *testing.T, group, name string) entity {
 	t.Helper()
 	e := entity{Name: name, Group: group, Title: name}
