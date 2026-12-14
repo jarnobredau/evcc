@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -215,6 +216,11 @@ func newLoadpointHandler() http.HandlerFunc {
 			return
 		}
 
+		if err := validateTariffRef(dynamic.Tariff); err != nil {
+			jsonError(w, http.StatusBadRequest, err)
+			return
+		}
+
 		id := len(h.Devices())
 		name := "lp-" + strconv.Itoa(id+1)
 		log := util.NewLoggerWithLoadpoint(name, id+1)
@@ -305,6 +311,9 @@ func updateLoadpointHandler(site site.API) http.HandlerFunc {
 		// a payload without tariff keeps it, clearing it would delete the tariff device
 		if _, ok := payload["tariff"]; !ok {
 			dynamic.Tariff = oldTariff
+		} else if err := validateTariffRef(dynamic.Tariff); err != nil {
+			jsonError(w, http.StatusBadRequest, err)
+			return
 		}
 		if err := mergo.Merge(&other, src, mergo.WithOverride); err != nil {
 			jsonError(w, http.StatusBadRequest, err)
@@ -343,10 +352,10 @@ func updateLoadpointHandler(site site.API) http.HandlerFunc {
 			}
 		}
 
+		// the save already happened, a failed cleanup must not report it as failed
 		if ref, _ := configurable.Config().Other["tariff"].(string); ref != oldTariff {
 			if err := deleteUnusedTariff(site, oldTariff, config.NameForID(id)); err != nil {
-				jsonError(w, http.StatusBadRequest, err)
-				return
+				log.ERROR.Printf("delete loadpoint tariff %s: %v", oldTariff, err)
 			}
 		}
 
@@ -376,10 +385,12 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 			return
 		}
 
-		ref, _ := lp.Config().Other["tariff"].(string)
-		if err := deleteUnusedTariff(site, ref, config.NameForID(id)); err != nil {
-			jsonError(w, http.StatusBadRequest, err)
-			return
+		// the tariff goes only once the loadpoint is gone, a failed delete must keep its price
+		tariffRef, _ := lp.Config().Other["tariff"].(string)
+		deleteTariff := func() {
+			if err := deleteUnusedTariff(site, tariffRef, config.NameForID(id)); err != nil {
+				log.ERROR.Printf("delete loadpoint tariff %s: %v", tariffRef, err)
+			}
 		}
 
 		instance := lp.Instance()
@@ -390,6 +401,7 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 				jsonError(w, http.StatusBadRequest, err)
 				return
 			}
+			deleteTariff()
 
 			jsonWrite(w, struct {
 				ID int `json:"id"`
@@ -430,6 +442,7 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 			jsonError(w, http.StatusBadRequest, err)
 			return
 		}
+		deleteTariff()
 
 		res := struct {
 			ID int `json:"id"`
@@ -439,6 +452,17 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 
 		jsonWrite(w, res)
 	}
+}
+
+// validateTariffRef rejects a reference to a tariff that does not exist
+func validateTariffRef(ref string) error {
+	if ref == "" {
+		return nil
+	}
+	if _, err := config.Tariffs().ByName(ref); err != nil {
+		return fmt.Errorf("tariff: %w", err)
+	}
+	return nil
 }
 
 // deleteUnusedTariff deletes the tariff unless something else references it

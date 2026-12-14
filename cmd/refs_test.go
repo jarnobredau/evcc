@@ -20,3 +20,15 @@ func TestCollectCircuitRefsCustomYaml(t *testing.T) {
 	assert.Contains(t, references.meter, "db:3")
 	assert.Subset(t, references.tariff, []string{"db:7", "db:8"})
 }
+
+// a broken custom circuit must not stop the other devices from loading
+func TestCollectCircuitRefsInvalidYaml(t *testing.T) {
+	t.Cleanup(func() { references.meter, references.tariff = nil, nil })
+
+	require.NoError(t, collectCircuitRefs(slices.Values([]config.Named{
+		{Type: "custom", Other: map[string]any{"yaml": "meter: [db:3\n"}},
+		{Type: "template", Other: map[string]any{"tariff": "db:8"}},
+	})))
+
+	assert.Contains(t, references.tariff, "db:8")
+}

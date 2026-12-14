@@ -19,7 +19,7 @@
 					data-testid="loadpoint"
 					:vehicles="vehicles"
 					:smartFeedInPriorityAvailable="smartFeedInPriorityAvailable"
-					:tariffGrid="tariffGrid"
+					:tariffGrid="tariffGridOf(loadpoint)"
 					:tariffCo2="tariffCo2"
 					:tariffFeedIn="tariffFeedIn"
 					:currency="currency"
@@ -101,7 +101,7 @@ import type {
 } from "@/types/evcc";
 import ChargingPlanModal from "../ChargingPlans/ChargingPlanModal.vue";
 import SettingsModal from "../Loadpoints/SettingsModal.vue";
-import { loadpointForecast } from "@/utils/forecast";
+import { loadpointForecast, loadpointPriceNow } from "@/utils/forecast";
 
 export default defineComponent({
 	name: "Loadpoints",
@@ -184,6 +184,10 @@ export default defineComponent({
 	methods: {
 		forecastOf(loadpoint: UiLoadpoint) {
 			return loadpointForecast(this.forecast, loadpoint.smartCostRates);
+		},
+		// smart cost compares the own tariff's price with the limit
+		tariffGridOf(loadpoint: UiLoadpoint) {
+			return loadpointPriceNow(this.tariffGrid, loadpoint.smartCostRates);
 		},
 		indexById(id: string | undefined) {
 			const index = this.loadpoints.findIndex((lp) => lp.id === id);

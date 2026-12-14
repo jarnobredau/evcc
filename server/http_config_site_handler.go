@@ -136,14 +136,13 @@ func updateSiteHandler(site site.API) http.HandlerFunc {
 
 		// applies live to circuits from startup, a new circuit is inactive until the restart its creation requested
 		if payload.Circuits != nil {
+			// a meter no longer in the consumer list drops out, so a stale entry cannot block other assignments
 			circuits := *payload.Circuits
-			maps.DeleteFunc(circuits, func(_, circuit string) bool { return circuit == "" })
 			consumers := site.GetConsumerMeterRefs()
-			for meter, circuit := range circuits {
-				if !slices.Contains(consumers, meter) {
-					jsonError(w, http.StatusBadRequest, fmt.Errorf("not a consumer meter: %s", meter))
-					return
-				}
+			maps.DeleteFunc(circuits, func(meter, circuit string) bool {
+				return circuit == "" || !slices.Contains(consumers, meter)
+			})
+			for _, circuit := range circuits {
 				if _, err := config.Circuits().ByName(circuit); err != nil {
 					jsonError(w, http.StatusBadRequest, err)
 					return

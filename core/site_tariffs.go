@@ -343,10 +343,14 @@ func (site *Site) loadpointSourceShares(nonChargePower float64) map[loadpoint.AP
 	return lo.MapValues(levels, func(level int, _ loadpoint.API) sourceShare { return shares[level] })
 }
 
-// outerConsumerPower returns the power of the consumer meters in an outer circuit by meter level
+// outerConsumerPower returns the power of the consumer meters in an outer circuit by meter level.
+// A meter failing too long counts as home again, its held power is only a guess.
 func (site *Site) outerConsumerPower(gen api.Circuit) map[int]float64 {
 	res := make(map[int]float64)
 	for _, c := range site.consumerLoads {
+		if c.stale {
+			continue
+		}
 		if level := site.loadpointLevel(gen, c); level > 0 {
 			res[level] += c.power
 		}

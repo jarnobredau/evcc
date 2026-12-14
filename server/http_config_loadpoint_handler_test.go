@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -122,6 +123,7 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 		merged  bool   // a combined tariff references the tariff
 		circuit bool   // a circuit uses the tariff for its loadpoints
 		update  string // update payload instead of deleting the loadpoint
+		status  int    // expected response, 200 if unset
 		deleted bool
 	}{
 		{name: "own", deleted: true},
@@ -129,7 +131,8 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 		{name: "site grid tariff", site: true},
 		{name: "part of combined tariff", merged: true},
 		{name: "circuit tariff", circuit: true},
-		{name: "replaced", update: `{"tariff":"db:999"}`, deleted: true},
+		{name: "cleared", update: `{"tariff":""}`, deleted: true},
+		{name: "unknown tariff", update: `{"tariff":"db:999"}`, status: http.StatusBadRequest},
 		{name: "kept on update", update: `{"title":"Garage"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,7 +180,7 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 			req = mux.SetURLVars(req, map[string]string{"id": strconv.Itoa(lpConf.ID)})
 			rec := httptest.NewRecorder()
 			handler(rec, req)
-			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, cmp.Or(tc.status, http.StatusOK), rec.Code, rec.Body.String())
 
 			_, err = config.Tariffs().ByName(ref)
 			if tc.deleted {

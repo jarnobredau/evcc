@@ -95,7 +95,11 @@ func TestDeleteCircuitMeter(t *testing.T) {
 			testSite := deleteCircuitTestSite{gridMeterRef: gridMeterRef}
 			handler, req := deleteDeviceHandler(testSite), httptest.NewRequest(http.MethodDelete, "/", nil)
 			if tt.update {
-				body := `{"template":"static","tariff":"db:999"}`
+				otherConfig, err := config.AddConfig(templates.Tariff, map[string]any{"type": "fixed"})
+				require.NoError(t, err)
+				require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&otherConfig, nil)))
+
+				body := `{"template":"static","tariff":"` + config.NameForID(otherConfig.ID) + `"}`
 				if tt.keepTariff {
 					body = `{"template":"static","tariff":"` + tariffRef + `"}`
 				}
@@ -119,6 +123,53 @@ func TestDeleteCircuitMeter(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUpdateCircuitUnknownTariff(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	config.Reset()
+
+	circuitConfig, err := config.AddConfig(templates.Circuit, map[string]any{"template": "static"},
+		config.WithProperties(config.Properties{Type: "template"}))
+	require.NoError(t, err)
+	var circuitInstance api.Circuit
+	require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice(&circuitConfig, circuitInstance)))
+
+	req := httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"template":"static","tariff":"db:999"}`))
+	req = mux.SetURLVars(req, map[string]string{"class": "circuit", "id": strconv.Itoa(circuitConfig.ID)})
+	rec := httptest.NewRecorder()
+
+	updateDeviceHandler(deleteCircuitTestSite{}, fakeAuth{mode: auth.Disabled})(rec, req)
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+type consumerCircuitsTestSite struct {
+	deleteCircuitTestSite
+	consumers []string
+}
+
+func (s consumerCircuitsTestSite) GetConsumerMeterRefs() []string { return s.consumers }
+
+// an entry for a meter that is no longer a consumer is dropped instead of failing the whole update
+func TestUpdateConsumerCircuitsPrunesStale(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	config.Reset()
+
+	circuitConfig, err := config.AddConfig(templates.Circuit, map[string]any{"template": "static"},
+		config.WithProperties(config.Properties{Type: "template"}))
+	require.NoError(t, err)
+	var circuitInstance api.Circuit
+	require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice(&circuitConfig, circuitInstance)))
+	circuit := config.NameForID(circuitConfig.ID)
+
+	site := consumerCircuitsTestSite{deleteCircuitTestSite{circuits: map[string]string{}}, []string{"db:2"}}
+	body := `{"consumerCircuits":{"db:1":"` + circuit + `","db:2":"` + circuit + `"}}`
+	rec := httptest.NewRecorder()
+	updateSiteHandler(site)(rec, httptest.NewRequest(http.MethodPut, "/", strings.NewReader(body)))
+
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+	assert.Equal(t, map[string]string{"db:2": circuit}, site.circuits)
 }
 
 func TestCleanupConsumerCircuits(t *testing.T) {

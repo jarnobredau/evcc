@@ -249,19 +249,33 @@ func TestConsumerInCircuit(t *testing.T) {
 		make([]error, 4),
 	)
 	require.Len(t, loads, 2)
-	assert.Equal(t, consumerLoad{ref: "sauna", circuitRef: "heat", circuit: heat, power: 1500, current: 6}, loads[0])
+	assert.False(t, loads[0].updated.IsZero())
+	assert.Equal(t, consumerLoad{ref: "sauna", circuitRef: "heat", circuit: heat, power: 1500, current: 6, updated: loads[0].updated}, loads[0])
 	assert.Equal(t, 2.0, loads[1].current)
 
-	// a failed read keeps the last power
-	site.consumerLoads = loads
-	failed := site.consumerCircuitLoads(
-		[]config.Device[api.Meter]{meter("fridge", struct{ api.Meter }{})},
-		[]types.Measurement{{Name: "fridge"}},
-		[]error{errors.New("timeout")},
-	)
-	require.Len(t, failed, 1)
-	assert.Equal(t, 460.0, failed[0].power)
-	assert.Equal(t, 2.0, failed[0].current)
+	// a failed read keeps the last power, after the timeout only for load management
+	fail := func() consumerLoad {
+		site.consumerLoads = loads
+		failed := site.consumerCircuitLoads(
+			[]config.Device[api.Meter]{meter("sauna", struct{ api.Meter }{})},
+			[]types.Measurement{{Name: "sauna"}},
+			[]error{errors.New("timeout")},
+		)
+		require.Len(t, failed, 1)
+		return failed[0]
+	}
+	failed := fail()
+	assert.Equal(t, 1500.0, failed.power)
+	assert.False(t, failed.stale)
+
+	updated := loads[0].updated
+	loads[0].updated = updated.Add(-2 * consumerTimeout)
+	failed = fail()
+	assert.Equal(t, 1500.0, failed.power)
+	assert.True(t, failed.stale)
+	site.consumerLoads = []consumerLoad{failed}
+	assert.Empty(t, site.outerConsumerPower(site.genCircuit), "stale consumer counts as home")
+	loads[0].updated = updated
 
 	assert.NotNil(t, site.ownGridTariff(loads[0]))
 

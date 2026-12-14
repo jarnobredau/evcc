@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/cenkalti/backoff/v4"
 	"github.com/evcc-io/evcc/api"
@@ -30,6 +31,9 @@ type circuitStruct struct {
 	MaxCurrent float64  `json:"maxCurrent,omitempty"`
 }
 
+// consumerTimeout is how long the last power of a failing consumer meter still counts for the energy attribution
+const consumerTimeout = time.Minute
+
 // consumerLoad is a consumer meter assigned to a circuit
 type consumerLoad struct {
 	ref        string
@@ -37,6 +41,8 @@ type consumerLoad struct {
 	circuit    api.Circuit
 	power      float64
 	current    float64
+	updated    time.Time // last successful read
+	stale      bool      // failing longer than consumerTimeout, load management keeps the last power
 }
 
 var _ api.CircuitLoad = consumerLoad{}
@@ -58,9 +64,11 @@ func circuitsByRef() map[string]api.Circuit {
 
 // consumerCircuitLoads returns the measured consumer meters assigned to a circuit. Like a loadpoint,
 // a meter failing to read keeps its last power, so the circuit does not count too little.
+// After consumerTimeout the held power no longer counts for the energy attribution.
 func (site *Site) consumerCircuitLoads(meters []config.Device[api.Meter], mm []types.Measurement, errs []error) []consumerLoad {
 	circuits := site.GetConsumerCircuits()
 	last := lo.KeyBy(site.consumerLoads, func(c consumerLoad) string { return c.ref })
+	now := time.Now()
 
 	var res []consumerLoad
 	for i, m := range mm {
@@ -68,17 +76,26 @@ func (site *Site) consumerCircuitLoads(meters []config.Device[api.Meter], mm []t
 		if circuit == nil {
 			continue
 		}
-		power := max(0, m.Power)
-		if errs[i] != nil {
-			power = last[m.Name].power
-		}
-		res = append(res, consumerLoad{
+
+		load := consumerLoad{
 			ref:        m.Name,
 			circuitRef: circuits[m.Name],
 			circuit:    circuit,
-			power:      power,
-			current:    consumerCurrent(meters[i].Instance(), power),
-		})
+			power:      max(0, m.Power),
+			updated:    now,
+		}
+
+		if errs[i] != nil {
+			prev := last[m.Name]
+			load.power, load.updated = prev.power, prev.updated
+			load.stale = now.Sub(prev.updated) > consumerTimeout
+			if load.stale && !prev.stale {
+				site.log.WARN.Printf("consumer %s: no power for %v, circuit keeps %.0fW", m.Name, consumerTimeout, load.power)
+			}
+		}
+
+		load.current = consumerCurrent(meters[i].Instance(), load.power)
+		res = append(res, load)
 	}
 	return res
 }

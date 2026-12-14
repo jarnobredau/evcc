@@ -424,8 +424,9 @@ func (site *Site) smartCostActive(lp loadpoint.API, rate api.Rate) bool {
 	}
 	// a loadpoint with its own tariff compares against its own price
 	if own := site.ownPlannerTariff(lp); own != nil {
+		// a gap in the own rates means no smart cost, without the site planner's warning
 		rates, _ := dynamicRates(own)
-		rate = site.currentRate(rates)
+		rate, _ = rates.At(time.Now())
 	}
 	limit := lp.GetSmartCostLimit()
 	return limit != nil && !rate.IsZero() && rate.Value <= *limit

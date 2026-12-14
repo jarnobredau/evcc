@@ -406,7 +406,9 @@ func newDeviceHandler(site site.API, authObject auth.Auth) http.HandlerFunc {
 			conf, err = newDevice(ctx, class, req, vehicle.NewFromConfig, config.Vehicles(), force)
 
 		case templates.Circuit:
-			conf, err = newDevice(ctx, class, req, circuit.NewFromConfig, config.Circuits(), force)
+			if err = validateCircuitTariff(req); err == nil {
+				conf, err = newDevice(ctx, class, req, circuit.NewFromConfig, config.Circuits(), force)
+			}
 
 		case templates.Curtailer:
 			conf, err = newDevice(ctx, class, req, curtailer.NewFromConfig, config.Curtailers(), force)
@@ -515,9 +517,14 @@ func updateDeviceHandler(site site.API, authObject auth.Auth) http.HandlerFunc {
 
 		case templates.Circuit:
 			oldTariff := circuitTariffRef(id)
-			err = updateDevice(ctx, id, class, req, circuit.NewFromConfig, config.Circuits(), force)
+			if err = validateCircuitTariff(req); err == nil {
+				err = updateDevice(ctx, id, class, req, circuit.NewFromConfig, config.Circuits(), force)
+			}
+			// the save already happened, a failed cleanup must not report it as failed
 			if err == nil && circuitTariffRef(id) != oldTariff {
-				err = deleteUnusedTariff(site, oldTariff, config.NameForID(id))
+				if delErr := deleteUnusedTariff(site, oldTariff, config.NameForID(id)); delErr != nil {
+					log.ERROR.Printf("delete circuit tariff %s: %v", oldTariff, delErr)
+				}
 			}
 
 		case templates.Curtailer:
@@ -598,6 +605,12 @@ func cleanupSiteMeterRef(name string, get func() []string, set func([]string)) {
 	if len(refs) != len(res) {
 		set(res)
 	}
+}
+
+// validateCircuitTariff rejects a circuit referencing a tariff that does not exist, a custom yaml is not checked
+func validateCircuitTariff(req configReq) error {
+	ref, _ := req.Other["tariff"].(string)
+	return validateTariffRef(ref)
 }
 
 // circuitTariffRef returns the tariff reference of a stored circuit

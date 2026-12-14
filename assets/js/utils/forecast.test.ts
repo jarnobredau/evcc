@@ -4,6 +4,7 @@ import {
   findLowestSumSlotIndex,
   isStaticTariff,
   loadpointForecast,
+  loadpointPriceNow,
 } from "./forecast";
 
 describe("expandForecast", () => {
@@ -44,6 +45,19 @@ describe("loadpointForecast", () => {
     expect(loadpointForecast(site, [[1735689600, 1735693200, 0.23]])?.planner).toEqual([
       { start: 1735689600000, end: 1735693200000, value: 0.23 },
     ]);
+  });
+});
+
+describe("loadpointPriceNow", () => {
+  const own: [number, number, number][] = [[1735689600, 1735693200, 0.23]];
+
+  test("uses the own rate covering now", () => {
+    expect(loadpointPriceNow(0.35, own, 1735690000000)).toBe(0.23);
+  });
+
+  test("keeps the site price without own rates or outside them", () => {
+    expect(loadpointPriceNow(0.35, null, 1735690000000)).toBe(0.35);
+    expect(loadpointPriceNow(0.35, own, 1735693200000)).toBe(0.35);
   });
 });
 

@@ -1811,9 +1811,11 @@ export default defineComponent({
 				}
 				await api.put("/config/tariff", this.tariffRefs);
 			}
+			// the server dropped the tariff from loadpoints and circuits, a stale ref would be saved again
 			if (result.action === "removed") {
 				await this.loadTariffRefs();
 				await this.loadLoadpoints();
+				await this.loadCircuits();
 			}
 			await this.loadTariffs();
 			await this.loadTariffRefs();

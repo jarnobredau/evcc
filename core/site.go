@@ -1393,14 +1393,18 @@ func (site *Site) update(lp updater) {
 		site.log.WARN.Println("feed-in:", err)
 	}
 
+	// like the loadpoints, consumer meters in a circuit count with this cycle's measurement.
+	// Both are read side by side, a slow consumer meter must not delay the loadpoints.
+	var consumers sync.WaitGroup
+	consumers.Go(site.updateConsumerMeters)
+
 	// update loadpoints
 	totalChargePower := site.updateLoadpoints(consumption)
 	for _, lp := range site.activeLoadpoints() {
 		site.publishSmartCost(lp)
 	}
 
-	// like the loadpoints, consumer meters in a circuit count with this cycle's measurement
-	site.updateConsumerMeters()
+	consumers.Wait()
 	site.updateCircuits()
 	site.applyHemsLimits()
 
