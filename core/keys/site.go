@@ -44,6 +44,8 @@ const (
 	AuxMeters      = "auxMeters"
 	ConsumerMeters = "consumerMeters"
 
+	ConsumerCircuits = "consumerCircuits"
+
 	// curtailment devices
 	Curtailers = "curtailers"
 

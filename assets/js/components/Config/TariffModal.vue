@@ -42,7 +42,7 @@
 				v-if="hasDeviceTitle"
 				id="tariffParamDeviceTitle"
 				:label="$t('config.general.title')"
-				:example="$t('config.tariff.solar.titleExample')"
+				:example="deviceTitleExample"
 			>
 				<PropertyField
 					id="tariffParamDeviceTitle"
@@ -119,7 +119,7 @@ export default defineComponent({
 		},
 		// a fixed price is the common case for grid import and export
 		defaultTemplate(): string | undefined {
-			return this.tariffType === "grid" || this.tariffType === "feedIn" ? "fixed" : undefined;
+			return this.isPrice ? "fixed" : undefined;
 		},
 		modalTitle(): string {
 			if (this.name !== "tariff") {
@@ -134,8 +134,15 @@ export default defineComponent({
 			}
 			return this.$t(`config.tariff.${this.tariffType}.titleEdit`);
 		},
+		isPrice(): boolean {
+			return ["grid", "feedIn", "loadpoint"].includes(this.tariffType || "");
+		},
+		// several of these can exist, the title tells them apart
 		hasDeviceTitle(): boolean {
-			return this.tariffType === "solar";
+			return this.tariffType === "solar" || this.tariffType === "loadpoint";
+		},
+		deviceTitleExample(): string {
+			return this.$t(`config.tariff.${this.tariffType}.titleExample`);
 		},
 		hasDescription(): boolean {
 			return !!this.tariffType;
@@ -213,6 +220,7 @@ export default defineComponent({
 			const groupMap: Record<string, { service: Product[]; generic: Product[] }> = {
 				grid: { service: priceProducts, generic: priceGeneric },
 				feedIn: { service: priceProducts, generic: priceGeneric },
+				loadpoint: { service: priceProducts, generic: priceGeneric },
 				co2: { service: co2Products, generic: co2Generic },
 				solar: { service: solarProducts, generic: solarGeneric },
 				temperature: { service: temperatureProducts, generic: temperatureGeneric },
@@ -237,11 +245,7 @@ export default defineComponent({
 			if (value === ConfigType.Custom) {
 				values.type = ConfigType.Custom;
 				// Select appropriate YAML template based on tariff type
-				if (
-					this.tariffType === "grid" ||
-					this.tariffType === "feedIn" ||
-					this.tariffType === "planner"
-				) {
+				if (this.isPrice || this.tariffType === "planner") {
 					values.yaml = tariffPriceYaml;
 				} else if (this.tariffType === "co2") {
 					values.yaml = tariffCo2Yaml;

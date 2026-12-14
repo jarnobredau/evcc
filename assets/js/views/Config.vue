@@ -267,6 +267,17 @@
 							@edit="openModal('tariff', { type: 'feedIn', id: feedInTariff.id })"
 							@enable="handleDisable('tariff', feedInTariff.id, false)"
 						/>
+						<TariffCard
+							v-for="tariff in loadpointTariffs"
+							:key="tariff.name"
+							:tariff="tariff"
+							tariff-type="loadpoint"
+							:has-error="hasDeviceError('tariff', tariff.name)"
+							:tags="loadpointTariffTags(tariff.name)"
+							:currency="currency"
+							@edit="openModal('tariff', { type: 'loadpoint', id: tariff.id })"
+							@enable="handleDisable('tariff', tariff.id, false)"
+						/>
 						<NewDeviceButton
 							v-if="possibleTariffTypes.length"
 							:title="$t('config.tariff.addTariff')"
@@ -537,6 +548,7 @@
 					:voltage="voltage"
 					:gridConnection="gridConnection"
 					:temperatureTariffConfigured="temperatureTariffConfigured"
+					:tariffOptions="loadpointTariffOptions"
 					@changed="loadpointChanged"
 					@dismissed="loadpointDismissed"
 					@disable="({ id, disable }) => handleDisable('loadpoint', id, disable)"
@@ -550,6 +562,8 @@
 				<MeterModal
 					:is-sponsor="isSponsor"
 					:remote-enabled="remoteEnabled"
+					:circuits="circuits"
+					:consumer-circuits="site.consumerCircuits"
 					@changed="meterChanged"
 					@disable="({ id, disable }) => handleDisable('meter', id, disable)"
 				/>
@@ -635,6 +649,7 @@
 					:circuits="circuits"
 					:meters="meters"
 					:grid-meter="gridMeter"
+					:tariff-options="loadpointTariffOptions"
 					@changed="circuitChanged"
 				/>
 				<EebusModal
@@ -742,6 +757,7 @@ import type {
 	ConfigHems,
 	ConfigLoadpoint,
 	ConfigMeter,
+	ConfigTariff,
 	Timeout,
 	VehicleOption,
 	MeterType,
@@ -753,7 +769,12 @@ import type {
 	OnboardingItem,
 } from "@/types/evcc";
 import { ConfigType, CURRENCY } from "@/types/evcc";
-import { circuitTree, type CircuitNode, type CircuitAssignmentLoadpoint } from "@/utils/circuits";
+import {
+	circuitTitle,
+	circuitTree,
+	type CircuitNode,
+	type CircuitAssignmentLoadpoint,
+} from "@/utils/circuits";
 
 type DeviceValuesMap = Record<DeviceType, Record<string, any>>;
 
@@ -950,14 +971,7 @@ export default defineComponent({
 			const meterDisabled = (meters: ConfigMeter[]) => meters.some((m) => m.deviceDisable);
 			const auxAndConsumer = [...this.consumerMeters, ...this.auxMeters];
 			const pvAndBattery = [...this.pvMeters, ...this.batteryMeters];
-			const configuredTariffCount =
-				[
-					this.gridTariff,
-					this.feedInTariff,
-					this.co2Tariff,
-					this.temperatureTariff,
-					this.plannerTariff,
-				].filter(Boolean).length + this.solarTariffs.length;
+			const configuredTariffCount = this.siteTariffs.length + this.loadpointTariffs.length;
 			// key = config.<key>.title i18n stem and fatal error class (see errorClass exceptions)
 			const integrationTags: Record<string, DeviceTags> = {
 				mqtt: this.mqttTags,
@@ -1190,6 +1204,35 @@ export default defineComponent({
 		temperatureTariff() {
 			const name = this.tariffRefs?.temperature;
 			return name ? this.tariffs.find((t) => t.name === name) : null;
+		},
+		siteTariffs(): ConfigTariff[] {
+			return [
+				this.gridTariff,
+				this.feedInTariff,
+				this.co2Tariff,
+				this.temperatureTariff,
+				this.plannerTariff,
+				...this.solarTariffs,
+			].filter(Boolean);
+		},
+		// tariffs without a site role that are not nested in another tariff
+		loadpointTariffs(): ConfigTariff[] {
+			const nested = this.tariffs.flatMap((t) => Object.values(t.config || {}));
+			return this.tariffs.filter(
+				(t) => !this.siteTariffs.includes(t) && !nested.includes(t.name)
+			);
+		},
+		loadpointTariffOptions(): { key: string; name: string }[] {
+			return this.loadpointTariffs.map((t) => {
+				const price = t.config?.price;
+				const label = t.deviceTitle || t.config?.template || t.name;
+				return {
+					key: t.name,
+					name: price
+						? `${label} · ${this.fmtPricePerKWh(Number(price), this.currency)}`
+						: label,
+				};
+			});
 		},
 		temperatureTariffConfigured(): boolean {
 			return this.tariffsYamlVisible
@@ -1692,9 +1735,18 @@ export default defineComponent({
 					case "consumer":
 						if (!this.site.consumer) this.site.consumer = [];
 						this.site.consumer.push(name);
-						this.saveSite("consumer");
+						await this.saveSite("consumer");
 						break;
 				}
+			}
+
+			const meter = result.name ?? "";
+			const circuit = result.circuit ?? "";
+			const changed = (this.site.consumerCircuits?.[meter] ?? "") !== circuit;
+			if (result.type === "consumer" && meter && result.action !== "removed" && changed) {
+				const consumerCircuits = { ...this.site.consumerCircuits, [meter]: circuit };
+				await api.put("/config/site", { consumerCircuits });
+				this.site.consumerCircuits = consumerCircuits;
 			}
 
 			// Converted: move ext meter to consumer (history is reconciled on restart)
@@ -1729,12 +1781,14 @@ export default defineComponent({
 		},
 		async loadpointChanged() {
 			await this.loadLoadpoints();
+			await this.loadTariffs();
 			this.loadDirty();
 		},
 		async loadpointDismissed() {
 			await this.loadChargers();
 			await this.loadMeters();
 			await this.loadTempSensors();
+			await this.loadTariffs();
 			this.updateValues();
 		},
 		async tempSensorChanged() {
@@ -1747,8 +1801,8 @@ export default defineComponent({
 			this.loadDirty();
 		},
 		async tariffChanged(result: ModalResult) {
-			if (result.action === "added") {
-				const usage = result.type as TariffType;
+			if (result.action === "added" && result.type !== "loadpoint") {
+				const usage = result.type as Exclude<TariffType, "loadpoint">;
 				const name = result.name!;
 				if (usage === "solar") {
 					this.tariffRefs.solar.push(name);
@@ -1757,8 +1811,11 @@ export default defineComponent({
 				}
 				await api.put("/config/tariff", this.tariffRefs);
 			}
+			// the server dropped the tariff from loadpoints and circuits, a stale ref would be saved again
 			if (result.action === "removed") {
 				await this.loadTariffRefs();
+				await this.loadLoadpoints();
+				await this.loadCircuits();
 			}
 			await this.loadTariffs();
 			await this.loadTariffRefs();
@@ -1794,6 +1851,8 @@ export default defineComponent({
 		},
 		async circuitChanged() {
 			this.loadCircuits();
+			this.loadSite();
+			this.loadTariffs();
 			this.loadDirty();
 		},
 		curtailerTitle(curtailer: ConfigCurtailer): string {
@@ -1875,6 +1934,16 @@ export default defineComponent({
 		},
 		deviceTags(type: DeviceType, id: string) {
 			return this.deviceValues[type][id] || {};
+		},
+		loadpointTariffTags(name: string): DeviceTags {
+			const usedBy = [
+				...this.loadpoints.filter((lp) => lp.tariff === name).map((lp) => lp.title),
+				...this.circuits.filter((c) => c.config?.tariff === name).map(circuitTitle),
+			].join(", ");
+			return {
+				...this.deviceTags("tariff", name),
+				usedBy: { value: usedBy || "–", muted: !usedBy },
+			};
 		},
 		curtailmentBanner(type: DeviceType, name: string): string | undefined {
 			// devices report the allowed feed-in percent, 100 = uncurtailed

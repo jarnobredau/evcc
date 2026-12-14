@@ -7,12 +7,15 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/cenkalti/backoff/v4"
 	"github.com/evcc-io/evcc/api"
 	"github.com/evcc-io/evcc/core/keys"
+	"github.com/evcc-io/evcc/core/types"
 	"github.com/evcc-io/evcc/hems/hems"
 	"github.com/evcc-io/evcc/util/config"
+	"github.com/evcc-io/evcc/util/grid"
 	"github.com/evcc-io/evcc/util/modbus"
 	"github.com/samber/lo"
 )
@@ -28,13 +31,92 @@ type circuitStruct struct {
 	MaxCurrent float64  `json:"maxCurrent,omitempty"`
 }
 
+// consumerTimeout is how long the last power of a failing consumer meter still counts for the energy attribution
+const consumerTimeout = time.Minute
+
+// consumerLoad is a consumer meter assigned to a circuit
+type consumerLoad struct {
+	ref        string
+	circuitRef string
+	circuit    api.Circuit
+	power      float64
+	current    float64
+	updated    time.Time // last successful read
+	stale      bool      // failing longer than consumerTimeout, load management keeps the last power
+}
+
+var _ api.CircuitLoad = consumerLoad{}
+
+func (c consumerLoad) GetCircuit() api.Circuit     { return c.circuit }
+func (c consumerLoad) GetCircuitRef() string       { return c.circuitRef }
+func (c consumerLoad) GetChargePower() float64     { return c.power }
+func (c consumerLoad) GetMaxPhaseCurrent() float64 { return c.current }
+
+// GetTariffRef returns no own tariff, a consumer meter pays the tariff of its circuit
+func (c consumerLoad) GetTariffRef() string { return "" }
+
+// circuitsByRef returns the configured circuits by reference
+func circuitsByRef() map[string]api.Circuit {
+	return lo.SliceToMap(config.Circuits().Devices(), func(dev config.Device[api.Circuit]) (string, api.Circuit) {
+		return dev.Config().Name, dev.Instance()
+	})
+}
+
+// consumerCircuitLoads returns the measured consumer meters assigned to a circuit. Like a loadpoint,
+// a meter failing to read keeps its last power, so the circuit does not count too little.
+// After consumerTimeout the held power no longer counts for the energy attribution.
+func (site *Site) consumerCircuitLoads(meters []config.Device[api.Meter], mm []types.Measurement, errs []error) []consumerLoad {
+	circuits := site.GetConsumerCircuits()
+	last := lo.KeyBy(site.consumerLoads, func(c consumerLoad) string { return c.ref })
+	now := time.Now()
+
+	var res []consumerLoad
+	for i, m := range mm {
+		circuit := site.circuitRefs[circuits[m.Name]]
+		if circuit == nil {
+			continue
+		}
+
+		load := consumerLoad{
+			ref:        m.Name,
+			circuitRef: circuits[m.Name],
+			circuit:    circuit,
+			power:      max(0, m.Power),
+			updated:    now,
+		}
+
+		if errs[i] != nil {
+			prev := last[m.Name]
+			load.power, load.updated = prev.power, prev.updated
+			load.stale = now.Sub(prev.updated) > consumerTimeout
+			if load.stale && !prev.stale {
+				site.log.WARN.Printf("consumer %s: no power for %v, circuit keeps %.0fW", m.Name, consumerTimeout, load.power)
+			}
+		}
+
+		load.current = consumerCurrent(meters[i].Instance(), load.power)
+		res = append(res, load)
+	}
+	return res
+}
+
+// consumerCurrent returns the highest phase current, else the power on one phase to never count too little
+func consumerCurrent(meter api.Meter, power float64) float64 {
+	if pc, ok := api.Cap[api.PhaseCurrents](meter); ok {
+		if i1, i2, i3, err := pc.Currents(); err == nil {
+			return max(math.Abs(i1), math.Abs(i2), math.Abs(i3))
+		}
+	}
+	return grid.PowerToCurrent(power, 1)
+}
+
 // updateCircuits updates all circuits' power and currents
 func (site *Site) updateCircuits() {
 	if site.circuit == nil {
 		return
 	}
 
-	if err := site.circuit.Update(site.loadpointsAsCircuitDevices()); err != nil {
+	if err := site.circuit.Update(site.circuitLoads()); err != nil {
 		site.log.ERROR.Println(err)
 	}
 
