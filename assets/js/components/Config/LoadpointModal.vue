@@ -1008,6 +1008,7 @@ export default {
 						circuit: circuitTitle(circuit),
 					});
 				}
+				if (String(circuit.config?.generation) === "true") return "";
 				const parent = circuit.config?.parent;
 				circuit = this.circuits.find((c) => c.name === parent);
 			}
