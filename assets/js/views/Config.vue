@@ -647,6 +647,7 @@
 					:circuits="circuits"
 					:meters="meters"
 					:grid-meter="gridMeter"
+					:tariff-options="loadpointTariffOptions"
 					@changed="circuitChanged"
 				/>
 				<EebusModal
@@ -766,7 +767,12 @@ import type {
 	OnboardingItem,
 } from "@/types/evcc";
 import { ConfigType, CURRENCY } from "@/types/evcc";
-import { circuitTree, type CircuitNode, type CircuitAssignmentLoadpoint } from "@/utils/circuits";
+import {
+	circuitTitle,
+	circuitTree,
+	type CircuitNode,
+	type CircuitAssignmentLoadpoint,
+} from "@/utils/circuits";
 
 type DeviceValuesMap = Record<DeviceType, Record<string, any>>;
 
@@ -1794,9 +1800,11 @@ export default defineComponent({
 				}
 				await api.put("/config/tariff", this.tariffRefs);
 			}
+			// the server dropped the tariff from loadpoints and circuits, a stale ref would be saved again
 			if (result.action === "removed") {
 				await this.loadTariffRefs();
 				await this.loadLoadpoints();
+				await this.loadCircuits();
 			}
 			await this.loadTariffs();
 			await this.loadTariffRefs();
@@ -1832,6 +1840,7 @@ export default defineComponent({
 		},
 		async circuitChanged() {
 			this.loadCircuits();
+			this.loadTariffs();
 			this.loadDirty();
 		},
 		curtailerTitle(curtailer: ConfigCurtailer): string {
@@ -1915,10 +1924,10 @@ export default defineComponent({
 			return this.deviceValues[type][id] || {};
 		},
 		loadpointTariffTags(name: string): DeviceTags {
-			const usedBy = this.loadpoints
-				.filter((lp) => lp.tariff === name)
-				.map((lp) => lp.title)
-				.join(", ");
+			const usedBy = [
+				...this.loadpoints.filter((lp) => lp.tariff === name).map((lp) => lp.title),
+				...this.circuits.filter((c) => c.config?.tariff === name).map(circuitTitle),
+			].join(", ");
 			return {
 				...this.deviceTags("tariff", name),
 				usedBy: { value: usedBy || "–", muted: !usedBy },
