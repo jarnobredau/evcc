@@ -189,6 +189,54 @@ func TestDeleteLoadpointOwnTariff(t *testing.T) {
 	}
 }
 
+// a live loadpoint keeps its tariff when the update payload omits it
+func TestUpdateLoadpointKeepsTariff(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	config.Reset()
+
+	const ref = "db:7"
+	conf, err := config.AddConfig(templates.Loadpoint, map[string]any{"title": "Heat pump", "tariff": ref})
+	require.NoError(t, err)
+
+	ctrl := gomock.NewController(t)
+	lp := loadpoint.NewMockAPI(ctrl)
+	lp.EXPECT().SetTariffRef(ref)
+	for _, m := range []string{"SetAlwaysCharge", "SetBatteryBoostLimit", "SetDefaultMode", "SetDemandPredictor", "SetLimitEnergy", "SetLimitSoc", "SetMaxCurrent", "SetMinCurrent", "SetMinSoc", "SetPhasesConfigured", "SetPlanStrategy", "SetPriority", "SetSmartCostLimit", "SetSmartFeedInPriorityLimit", "SetSocConfig", "SetSolarShare", "SetThresholds", "SetTitle", "SetUI"} {
+		ctrl.RecordCall(lp, m, gomock.Any()).AnyTimes()
+	}
+	ctrl.RecordCall(lp, "SetPlanEnergy", gomock.Any(), gomock.Any()).AnyTimes()
+	lp.EXPECT().GetMaxCurrent().AnyTimes()
+	require.NoError(t, config.Loadpoints().Add(config.NewConfigurableDevice[loadpoint.API](&conf, lp)))
+
+	req := mux.SetURLVars(httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"title":"Heat pump","defaultMode":"pv"}`)), map[string]string{"id": strconv.Itoa(conf.ID)})
+	rec := httptest.NewRecorder()
+	updateLoadpointHandler(deleteCircuitTestSite{})(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// deleting a tariff refuses a yaml loadpoint's reference, which no cleanup can remove
+func TestDeleteTariffYamlLoadpoint(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	config.Reset()
+
+	tariff, err := config.AddConfig(templates.Tariff, map[string]any{"template": "fixed", "price": 0.23}, config.WithProperties(config.Properties{Type: "template"}))
+	require.NoError(t, err)
+	require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&tariff, nil)))
+	ref := config.NameForID(tariff.ID)
+
+	yaml := config.Named{Name: "lp-1", Other: map[string]any{"title": "Heat pump", "tariff": ref}}
+	require.NoError(t, config.Loadpoints().Add(config.NewStaticDevice[loadpoint.API](yaml, nil)))
+
+	req := mux.SetURLVars(httptest.NewRequest(http.MethodDelete, "/", nil), map[string]string{"class": "tariff", "id": strconv.Itoa(tariff.ID)})
+	rec := httptest.NewRecorder()
+	deleteDeviceHandler(deleteCircuitTestSite{})(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Heat pump")
+
+	_, err = config.Tariffs().ByName(ref)
+	assert.NoError(t, err)
+}
+
 // deleting a tariff clears it from loadpoints, a disabled one keeps it in its stored config
 func TestCleanupLoadpointTariffRef(t *testing.T) {
 	require.NoError(t, db.NewInstance("sqlite", ":memory:"))

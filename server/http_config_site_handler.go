@@ -134,7 +134,7 @@ func updateSiteHandler(site site.API) http.HandlerFunc {
 			setConfigDirty()
 		}
 
-		// applies live, the circuits sum up their consumers each cycle
+		// applies live to circuits from startup, a new circuit is inactive until the restart its creation requested
 		if payload.Circuits != nil {
 			circuits := *payload.Circuits
 			maps.DeleteFunc(circuits, func(_, circuit string) bool { return circuit == "" })

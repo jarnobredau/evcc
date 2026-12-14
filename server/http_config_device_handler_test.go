@@ -152,6 +152,20 @@ func TestDeviceConfigMapCustomYamlRedacted(t *testing.T) {
 	}
 }
 
+// a custom circuit exposes the tariff from its yaml for the ui
+func TestDeviceConfigMapCustomCircuitTariff(t *testing.T) {
+	dev := config.NewConfigurableDevice[api.Circuit](&config.Config{
+		ID:         1,
+		Class:      templates.Circuit,
+		Properties: config.Properties{Type: "custom"},
+		Data:       map[string]any{"yaml": "title: Heat pump\ntariff: db:7\n"},
+	}, nil)
+
+	dc, err := deviceConfigMap(templates.Circuit, dev, true)
+	require.NoError(t, err)
+	assert.Equal(t, "db:7", dc["config"].(map[string]any)["tariff"])
+}
+
 // a device referencing other devices through template params owns them:
 // they are deleted together with it, and deleting one of them clears the reference
 func TestDeleteDeviceRefs(t *testing.T) {

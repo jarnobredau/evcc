@@ -194,7 +194,7 @@
       "meterLabelEdit": "Edit Circuit Meter",
       "deleteChildrenFirst": "To delete this circuit, first delete its child circuits.",
       "meterLabel": "Energy meter",
-      "tariffHelp": "Own price for the grid import of the loadpoints in this circuit, e.g. a heat pump tariff in a meter cascade. Loadpoints with their own tariff keep it. Solar and battery supply the house first. Empty: tariff of the parent circuit or the site.",
+      "tariffHelp": "Own price for the grid import of the charging points and heaters in this circuit, e.g. a heat pump tariff in a meter cascade. Charging points and heaters with their own tariff keep it. Solar and battery supply the house first. Empty: tariff of the parent circuit or the site.",
       "tariffLabel": "Grid import tariff"
     },
     "circuits": {

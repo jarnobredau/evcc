@@ -190,7 +190,7 @@
       "meterSelectionLabel": "Zählerauswahl",
       "meterSelectionWarningNoMeter": "Der Hausverbrauch ist nicht enthalten, die Grenzen können dadurch überschritten werden. Für den Hauptstromkreis wird ein Zähler dringend empfohlen.",
       "parentCircuit": "Übergeordneter Stromkreis",
-      "tariffHelp": "Eigener Preis für den Netzbezug der Ladepunkte in diesem Stromkreis, z. B. Wärmepumpentarif in einer Zählerkaskade. Ladepunkte mit eigenem Tarif behalten ihn. Solar- und Batteriestrom versorgen zuerst das Haus. Leer: Tarif des übergeordneten Stromkreises oder der Anlage.",
+      "tariffHelp": "Eigener Preis für den Netzbezug der Ladepunkte und Heizungen in diesem Stromkreis, z. B. Wärmepumpentarif in einer Zählerkaskade. Ladepunkte und Heizungen mit eigenem Tarif behalten ihn. PV- und Batteriestrom versorgen zuerst das Haus. Leer: Tarif des übergeordneten Stromkreises oder der Anlage.",
       "tariffLabel": "Netzbezugstarif",
       "template": "Stromkreis",
       "titleAdd": "Stromkreis hinzufügen",
@@ -632,7 +632,7 @@
       "save": "Speichern",
       "solarShareReset": "Schwellwerte entfernen",
       "solarTitle": "PV-Überschussverhalten",
-      "tariffHelp": "Eigener Preis für den Netzbezug, z. B. Wärmepumpentarif in einer Zählerkaskade. Solar- und Batteriestrom versorgen zuerst das Haus. Leer: Tarif des Stromkreises oder der Anlage.",
+      "tariffHelp": "Eigener Preis für den Netzbezug, z. B. Wärmepumpentarif in einer Zählerkaskade. PV- und Batteriestrom versorgen zuerst das Haus. Leer: Tarif des Stromkreises oder der Anlage.",
       "tariffInherited": "Ohne eigenen Tarif gilt {tariff} vom Stromkreis {circuit}.",
       "tariffLabel": "Netzbezugstarif",
       "temperatureRangeHelp": "Anzeigebereich für den Temperaturbalken. Beeinflusst die Regelung nicht.",
@@ -768,7 +768,7 @@
     },
     "meter": {
       "cancel": "Abbrechen",
-      "circuitHelp": "Zählt zum Lastmanagement des Stromkreises und nutzt seinen Netzbezugstarif. Außerhalb des Stromkreises mit PV und Batterie versorgen Solar- und Batteriestrom zuerst die inneren Stromkreise.",
+      "circuitHelp": "Zählt zum Lastmanagement des Stromkreises und nutzt seinen Netzbezugstarif. Außerhalb des Stromkreises mit PV und Batterie versorgen PV- und Batteriestrom zuerst die inneren Stromkreise.",
       "circuitLabel": "Stromkreis",
       "convertToConsumer": {
         "confirm": "Wandelt diesen \"zusätzlichen Zähler\" in einen \"Verbraucher\" um.",

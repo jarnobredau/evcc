@@ -161,6 +161,13 @@ func deviceConfigMap[T any](class templates.Class, dev config.Device[T], hidePri
 				}
 			}
 
+			// loadpoints inherit a custom circuit's tariff, the ui cannot read it from the yaml
+			if class == templates.Circuit {
+				if ref := circuitTariff(conf); ref != "" {
+					config["tariff"] = ref
+				}
+			}
+
 			dc["config"] = config
 		}
 	}
@@ -919,6 +926,11 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 
 			if circuit := yamlTariffCircuit(config.NameForID(id)); circuit != "" {
 				jsonError(w, http.StatusBadRequest, fmt.Errorf("tariff is used in the yaml of circuit %s", circuit))
+				return
+			}
+
+			if lp := yamlTariffLoadpoint(config.NameForID(id)); lp != "" {
+				jsonError(w, http.StatusBadRequest, fmt.Errorf("tariff is used in the yaml of loadpoint %s", lp))
 				return
 			}
 

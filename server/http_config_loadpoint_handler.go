@@ -302,6 +302,10 @@ func updateLoadpointHandler(site site.API) http.HandlerFunc {
 
 		other := configurable.Config().Other
 		oldTariff, _ := other["tariff"].(string)
+		// a payload without tariff keeps it, clearing it would delete the tariff device
+		if _, ok := payload["tariff"]; !ok {
+			dynamic.Tariff = oldTariff
+		}
 		if err := mergo.Merge(&other, src, mergo.WithOverride); err != nil {
 			jsonError(w, http.StatusBadRequest, err)
 			return
@@ -455,6 +459,20 @@ func deleteUnusedTariff(site site.API, ref, owner string) error {
 	deleteOwnedDevices(site, templates.Tariff, dev.Config())
 
 	return nil
+}
+
+// yamlTariffLoadpoint returns the title of a yaml loadpoint referencing the tariff, which no cleanup can remove
+func yamlTariffLoadpoint(name string) string {
+	for _, dev := range config.Loadpoints().Devices() {
+		if _, ok := dev.(config.ConfigurableDevice[loadpoint.API]); !ok && dev.Config().Property("tariff") == name {
+			conf := dev.Config()
+			if title, _ := conf.Property("title").(string); title != "" {
+				return title
+			}
+			return conf.Name
+		}
+	}
+	return ""
 }
 
 // cleanupLoadpointTariffRef removes a deleted tariff from all loadpoints
