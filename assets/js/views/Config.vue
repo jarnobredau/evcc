@@ -562,6 +562,8 @@
 				<MeterModal
 					:is-sponsor="isSponsor"
 					:remote-enabled="remoteEnabled"
+					:circuits="circuits"
+					:consumer-circuits="site.consumerCircuits"
 					@changed="meterChanged"
 					@disable="({ id, disable }) => handleDisable('meter', id, disable)"
 				/>
@@ -1733,9 +1735,18 @@ export default defineComponent({
 					case "consumer":
 						if (!this.site.consumer) this.site.consumer = [];
 						this.site.consumer.push(name);
-						this.saveSite("consumer");
+						await this.saveSite("consumer");
 						break;
 				}
+			}
+
+			const meter = result.name ?? "";
+			const circuit = result.circuit ?? "";
+			const changed = (this.site.consumerCircuits?.[meter] ?? "") !== circuit;
+			if (result.type === "consumer" && meter && result.action !== "removed" && changed) {
+				const consumerCircuits = { ...this.site.consumerCircuits, [meter]: circuit };
+				await api.put("/config/site", { consumerCircuits });
+				this.site.consumerCircuits = consumerCircuits;
 			}
 
 			// Converted: move ext meter to consumer (history is reconciled on restart)
@@ -1840,6 +1851,7 @@ export default defineComponent({
 		},
 		async circuitChanged() {
 			this.loadCircuits();
+			this.loadSite();
 			this.loadTariffs();
 			this.loadDirty();
 		},

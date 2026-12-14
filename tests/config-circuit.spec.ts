@@ -207,6 +207,39 @@ test.describe("circuit", async () => {
     await expect(rowIn("Home")).toBeVisible();
   });
 
+  test("consumer meter", async ({ page }) => {
+    await start(CONFIG_FAST, CONFIG_CIRCUIT_TREE);
+    await page.goto("/#/config");
+
+    const meterModal = page.getByTestId("meter-modal");
+    const circuit = meterModal.getByLabel("Circuit");
+
+    await page.getByRole("button", { name: "Add consumer" }).click();
+    await expectModalVisible(meterModal);
+    await meterModal.getByRole("button", { name: "Regular consumer" }).click();
+    await meterModal.getByLabel("Title").fill("Sauna");
+    await circuit.selectOption({ label: "Garage" });
+    await meterModal.getByLabel("Manufacturer").selectOption("Demo meter");
+    await meterModal.getByLabel("Power").fill("3500");
+    await meterModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(meterModal);
+
+    // kept after restart
+    await restart(CONFIG_FAST);
+    await page.goto("/#/config");
+    await page.getByTestId("consumer").getByRole("button", { name: "edit" }).click();
+    await expectModalVisible(meterModal);
+    await expect(circuit).toHaveValue("db:9");
+
+    // unassigned on save
+    await circuit.selectOption("");
+    await meterModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(meterModal);
+    await page.getByTestId("consumer").getByRole("button", { name: "edit" }).click();
+    await expectModalVisible(meterModal);
+    await expect(circuit).toHaveValue("");
+  });
+
   test("via config ui", async ({ page }) => {
     await start(CONFIG_FAST);
     await page.goto("/#/config");

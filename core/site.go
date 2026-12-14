@@ -81,6 +81,11 @@ type Site struct {
 	consumerMeters []config.Device[api.Meter] // Consumer meters
 	curtailers     []config.Device[api.Curtailer]
 
+	// consumer meters in a circuit
+	consumerCircuits map[string]string      // circuit ref by meter ref
+	consumerLoads    []consumerLoad         // last measured
+	circuitRefs      map[string]api.Circuit // circuits by ref as of startup, like the circuit tree
+
 	// current HEMS dim decision, nil without HEMS statement
 	dimState *dimState
 
@@ -268,6 +273,7 @@ func (site *Site) Boot(log *util.Logger, loadpoints []*Loadpoint, tariffs *tarif
 		site.circuit = c
 	}
 	site.genCircuit = siteGenerationCircuit()
+	site.circuitRefs = circuitsByRef()
 
 	// grid meter
 	if site.Meters.GridMeterRef != "" {
@@ -447,6 +453,10 @@ func (site *Site) restoreMetersAndTitle() {
 	}
 	if v, err := settings.String(keys.ConsumerMeters); err == nil && v != "" {
 		site.Meters.ConsumerMetersRef = append(site.Meters.ConsumerMetersRef, filterConfigurableMeter(strings.Split(v, ","))...)
+	}
+	var circuits map[string]string
+	if err := settings.Json(keys.ConsumerCircuits, &circuits); err == nil && len(circuits) > 0 {
+		site.consumerCircuits = circuits
 	}
 	if v, err := settings.String(keys.Curtailers); err == nil && v != "" {
 		site.CurtailersRef = append(site.CurtailersRef, filterConfigurableCurtailers(strings.Split(v, ","))...)
@@ -666,7 +676,14 @@ func (site *Site) publishLoadpoint(id int, key string, val any) {
 }
 
 func (site *Site) collectMeters(key string, meters []config.Device[api.Meter]) []types.Measurement {
+	mm, _ := site.collectMetersWithErrors(key, meters)
+	return mm
+}
+
+// collectMetersWithErrors is collectMeters, also returning each meter's power error
+func (site *Site) collectMetersWithErrors(key string, meters []config.Device[api.Meter]) ([]types.Measurement, []error) {
 	mm := make([]types.Measurement, len(meters))
+	errs := make([]error, len(meters))
 
 	fun := func(i int, dev config.Device[api.Meter]) {
 		meter := dev.Instance()
@@ -693,6 +710,7 @@ func (site *Site) collectMeters(key string, meters []config.Device[api.Meter]) [
 			mm[i].Power = power
 			site.log.DEBUG.Printf("%s %d power: %.0fW", key, i+1, power)
 		} else if !errors.Is(err, api.ErrNotAvailable) {
+			errs[i] = err
 			if b.Len() > 0 {
 				site.log.ERROR.Println("\n" + b.String())
 			}
@@ -727,7 +745,7 @@ func (site *Site) collectMeters(key string, meters []config.Device[api.Meter]) [
 	}
 	wg.Wait()
 
-	return mm
+	return mm, errs
 }
 
 // updatePvMeters updates pv meters. All measurements are optional.
@@ -1023,7 +1041,8 @@ func (site *Site) updateConsumerMeters() {
 		return
 	}
 
-	mm := site.collectMeters("consumer", site.consumerMeters)
+	mm, errs := site.collectMetersWithErrors("consumer", site.consumerMeters)
+	site.consumerLoads = site.consumerCircuitLoads(site.consumerMeters, mm, errs)
 
 	site.addMeterEnergy(site.consumerMeters, mm)
 
@@ -1135,7 +1154,6 @@ func (site *Site) updateMeters() (siteState, error) {
 	eg.Go(func() error { site.updatePvMeters(); return nil })
 	eg.Go(func() error { site.updateBatteryMeters(); return nil })
 	eg.Go(func() error { site.updateAuxMeters(); return nil })
-	eg.Go(func() error { site.updateConsumerMeters(); return nil })
 	eg.Go(func() error { site.updateExtMeters(); return nil })
 
 	eg.Go(site.updateGridMeter)
@@ -1375,12 +1393,18 @@ func (site *Site) update(lp updater) {
 		site.log.WARN.Println("feed-in:", err)
 	}
 
+	// like the loadpoints, consumer meters in a circuit count with this cycle's measurement.
+	// Both are read side by side, a slow consumer meter must not delay the loadpoints.
+	var consumers sync.WaitGroup
+	consumers.Go(site.updateConsumerMeters)
+
 	// update loadpoints
 	totalChargePower := site.updateLoadpoints(consumption)
 	for _, lp := range site.activeLoadpoints() {
 		site.publishSmartCost(lp)
 	}
 
+	consumers.Wait()
 	site.updateCircuits()
 	site.applyHemsLimits()
 
@@ -1462,13 +1486,17 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 		}
 	}
 
+	// outer consumers are part of home but take their share in their level
+	innerHome := site.innerHomePower(homePower)
+
 	// add battery charging power to homePower to ignore all consumption which does not occur on loadpoints
 	// fix for: https://github.com/evcc-io/evcc/issues/11032
-	nonChargePower := homePower + max(0, -state.battery.Power)
-	pvShareHome, batteryShareHome := site.sourceShares(0, homePower)
+	nonChargePower := innerHome + max(0, -state.battery.Power)
+	pvShareHome, batteryShareHome := site.sourceShares(0, innerHome)
 	pvShareLoadpoints, batteryShareLoadpoints := site.sourceShares(nonChargePower, nonChargePower+totalChargePower)
-	autarkyLoadpoints := autarky(pvShareLoadpoints, batteryShareLoadpoints, state.battery.PvShare)
 	shares := site.loadpointSourceShares(nonChargePower)
+	loadpoints := site.loadpointsShare(shares, sourceShare{pvShareLoadpoints, batteryShareLoadpoints})
+	autarkyLoadpoints := autarky(loadpoints.pv, loadpoints.battery, state.battery.PvShare)
 
 	// TODO
 	if lp != nil {
@@ -1482,7 +1510,7 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 		)
 	}
 
-	site.publishTariffs(pvShareHome, batteryShareHome, pvShareLoadpoints, batteryShareLoadpoints, shares)
+	site.publishTariffs(pvShareHome, batteryShareHome, loadpoints.pv, loadpoints.battery, shares)
 
 	if telemetry.Enabled() && totalChargePower > standbyPower {
 		go telemetry.UpdateChargeProgress(site.log, totalChargePower, autarkyLoadpoints, len(site.activeLoadpoints()))
