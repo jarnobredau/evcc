@@ -26,13 +26,23 @@ func fixedTariff(t *testing.T, price float64) api.Tariff {
 type circuitStub struct {
 	api.Circuit
 	parent     api.Circuit
+	parentRef  string
 	ref        string
 	generation bool
 }
 
 func (c *circuitStub) GetParent() api.Circuit { return c.parent }
+func (c *circuitStub) GetParentRef() string   { return c.parentRef }
 func (c *circuitStub) GetTariffRef() string   { return c.ref }
 func (c *circuitStub) HasGeneration() bool    { return c.generation }
+
+// addCircuits registers circuits by name
+func addCircuits(t *testing.T, cc map[string]api.Circuit) {
+	t.Helper()
+	for name, c := range cc {
+		require.NoError(t, config.Circuits().Add(config.NewStaticDevice(config.Named{Name: name}, c)))
+	}
+}
 
 func TestLoadpointGridTariff(t *testing.T) {
 	config.Reset()
@@ -48,10 +58,16 @@ func TestLoadpointGridTariff(t *testing.T) {
 		},
 	}
 
-	root := &circuitStub{ref: "heatpump"}
-	own := &Loadpoint{TariffRef: "heatpump", circuit: &circuitStub{ref: "unknown"}}
-	inherited := &Loadpoint{circuit: &circuitStub{parent: root}}
-	plain := &Loadpoint{circuit: &circuitStub{}}
+	addCircuits(t, map[string]api.Circuit{
+		"root":  &circuitStub{ref: "heatpump"},
+		"child": &circuitStub{parentRef: "root"},
+		"other": &circuitStub{ref: "unknown"},
+		"plain": &circuitStub{},
+	})
+
+	own := &Loadpoint{TariffRef: "heatpump", CircuitRef: "other"}
+	inherited := &Loadpoint{CircuitRef: "child"}
+	plain := &Loadpoint{CircuitRef: "plain"}
 	missing := &Loadpoint{TariffRef: "unknown"}
 
 	price := func(lp *Loadpoint, pv, battery float64, stored *float64) float64 {
@@ -75,9 +91,17 @@ func TestLoadpointGridTariff(t *testing.T) {
 	assert.InDelta(t, 0.35, price(missing, 0, 0, nil), 1e-9)
 
 	// the house with PV and battery behind Z2 keeps the site tariff
-	house := &circuitStub{parent: root, generation: true}
-	inside := &Loadpoint{circuit: &circuitStub{parent: house}}
+	addCircuits(t, map[string]api.Circuit{
+		"house":  &circuitStub{parentRef: "root", generation: true},
+		"inside": &circuitStub{parentRef: "house"},
+	})
+	inside := &Loadpoint{CircuitRef: "inside"}
 	assert.InDelta(t, 0.35, price(inside, 0, 0, nil), 1e-9)
+
+	// an edited circuit tariff applies before the restart, the running circuit keeps the old instance
+	require.NoError(t, config.Circuits().Delete("root"))
+	addCircuits(t, map[string]api.Circuit{"root": &circuitStub{}})
+	assert.Nil(t, site.ownGridTariff(inherited))
 
 	// the published loadpoint price follows the charging loadpoint
 	own.chargePower, plain.chargePower = 3000, 0
@@ -213,7 +237,7 @@ func TestConsumerInCircuit(t *testing.T) {
 
 	// an edited circuit gets a new instance, the consumer stays in the circuit tree of startup
 	require.NoError(t, config.Circuits().Delete("heat"))
-	require.NoError(t, config.Circuits().Add(config.NewStaticDevice[api.Circuit](config.Named{Name: "heat"}, &circuitStub{parent: z1})))
+	require.NoError(t, config.Circuits().Add(config.NewStaticDevice[api.Circuit](config.Named{Name: "heat"}, &circuitStub{parent: z1, ref: "heatpump"})))
 
 	// only meters with an existing circuit count, the current is the highest phase, else the power on one phase
 	meter := func(name string, m api.Meter) config.Device[api.Meter] {
@@ -225,7 +249,7 @@ func TestConsumerInCircuit(t *testing.T) {
 		make([]error, 4),
 	)
 	require.Len(t, loads, 2)
-	assert.Equal(t, consumerLoad{ref: "sauna", circuit: heat, power: 1500, current: 6}, loads[0])
+	assert.Equal(t, consumerLoad{ref: "sauna", circuitRef: "heat", circuit: heat, power: 1500, current: 6}, loads[0])
 	assert.Equal(t, 2.0, loads[1].current)
 
 	// a failed read keeps the last power
@@ -388,7 +412,7 @@ func TestSmartCostActiveOwnTariff(t *testing.T) {
 		lp.EXPECT().GetMode().Return(api.ModeSmart).AnyTimes()
 		lp.EXPECT().GetSmartCostLimit().Return(&limit).AnyTimes()
 		lp.EXPECT().GetTariffRef().Return(tc.ref).AnyTimes()
-		lp.EXPECT().GetCircuit().Return(nil).AnyTimes()
+		lp.EXPECT().GetCircuitRef().Return("").AnyTimes()
 
 		assert.Equal(t, tc.active, site.smartCostActive(lp, siteRate), tc.ref)
 	}

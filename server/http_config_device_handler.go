@@ -609,6 +609,16 @@ func circuitTariff(conf config.Named) string {
 	return ref
 }
 
+// yamlTariffCircuit returns a circuit referencing the tariff inside its custom yaml, which no cleanup can remove
+func yamlTariffCircuit(name string) string {
+	for _, dev := range config.Circuits().Devices() {
+		if conf := dev.Config(); circuitTariff(conf) == name && conf.Property("tariff") != name {
+			return conf.Name
+		}
+	}
+	return ""
+}
+
 // cleanupCircuitRef removes a device reference (meter, tariff) from circuit configuration
 func cleanupCircuitRef(key, name string) {
 	for _, dev := range config.Circuits().Devices() {
@@ -904,6 +914,11 @@ func deleteDeviceHandler(site site.API) func(w http.ResponseWriter, r *http.Requ
 			// a dialog discarding its new tariffs must keep one that a save assigned meanwhile
 			if r.URL.Query().Has("unused") && tariffInUse(config.NameForID(id), "") {
 				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+
+			if circuit := yamlTariffCircuit(config.NameForID(id)); circuit != "" {
+				jsonError(w, http.StatusBadRequest, fmt.Errorf("tariff is used in the yaml of circuit %s", circuit))
 				return
 			}
 

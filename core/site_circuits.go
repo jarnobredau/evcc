@@ -32,15 +32,17 @@ type circuitStruct struct {
 
 // consumerLoad is a consumer meter assigned to a circuit
 type consumerLoad struct {
-	ref     string
-	circuit api.Circuit
-	power   float64
-	current float64
+	ref        string
+	circuitRef string
+	circuit    api.Circuit
+	power      float64
+	current    float64
 }
 
 var _ api.CircuitLoad = consumerLoad{}
 
 func (c consumerLoad) GetCircuit() api.Circuit     { return c.circuit }
+func (c consumerLoad) GetCircuitRef() string       { return c.circuitRef }
 func (c consumerLoad) GetChargePower() float64     { return c.power }
 func (c consumerLoad) GetMaxPhaseCurrent() float64 { return c.current }
 
@@ -71,10 +73,11 @@ func (site *Site) consumerCircuitLoads(meters []config.Device[api.Meter], mm []t
 			power = last[m.Name].power
 		}
 		res = append(res, consumerLoad{
-			ref:     m.Name,
-			circuit: circuit,
-			power:   power,
-			current: consumerCurrent(meters[i].Instance(), power),
+			ref:        m.Name,
+			circuitRef: circuits[m.Name],
+			circuit:    circuit,
+			power:      power,
+			current:    consumerCurrent(meters[i].Instance(), power),
 		})
 	}
 	return res

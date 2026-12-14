@@ -150,25 +150,38 @@ func lookupTariff(ref string) api.Tariff {
 // tariffCircuit is a circuit that can carry a grid tariff for its loadpoints or hold PV and battery
 type tariffCircuit interface {
 	GetTariffRef() string
+	GetParentRef() string
 	HasGeneration() bool
 }
 
 // tariffLoad is a loadpoint or consumer meter that can pay its own grid tariff
 type tariffLoad interface {
 	GetCircuit() api.Circuit
+	GetCircuitRef() string
 	GetTariffRef() string
 }
 
 // loadpointTariffRef returns the load's own tariff reference, else the one of its nearest circuit with a tariff.
 // The circuit with PV and battery sits behind its own meter and inherits no tariff from outside.
+// Circuits resolve from the stored config, so an edited tariff applies before a restart replaces the running circuits.
 func loadpointTariffRef(lp tariffLoad) string {
 	if ref := lp.GetTariffRef(); ref != "" {
 		return ref
 	}
-	for c := lp.GetCircuit(); c != nil; c = c.GetParent() {
-		if tc, ok := c.(tariffCircuit); ok && (tc.GetTariffRef() != "" || tc.HasGeneration()) {
-			return tc.GetTariffRef()
+	name := lp.GetCircuitRef()
+	for range config.Circuits().Devices() { // bounded, an edit may store a parent loop
+		dev, err := config.Circuits().ByName(name)
+		if name == "" || err != nil {
+			return ""
 		}
+		tc, ok := dev.Instance().(tariffCircuit)
+		if !ok {
+			return ""
+		}
+		if ref := tc.GetTariffRef(); ref != "" || tc.HasGeneration() {
+			return ref
+		}
+		name = tc.GetParentRef()
 	}
 	return ""
 }

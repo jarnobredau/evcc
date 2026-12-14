@@ -207,39 +207,42 @@ func TestDeleteDeviceRefs(t *testing.T) {
 	})
 }
 
-// discarding a dialog's new tariff keeps it once a circuit uses it, also from custom yaml
-func TestDiscardUnusedTariff(t *testing.T) {
+// discarding a dialog's new tariff keeps it once a circuit uses it, deleting it refuses a reference in custom yaml
+func TestDeleteUsedTariff(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		circuit func(ref string) map[string]any
 		keep    bool
+		refuse  bool
 	}{
-		{"unused", nil, false},
-		{"circuit", func(ref string) map[string]any { return map[string]any{"template": "static", "tariff": ref} }, true},
-		{"custom yaml", func(ref string) map[string]any { return map[string]any{"yaml": "tariff: " + ref} }, true},
+		{"unused", nil, false, false},
+		{"circuit", func(ref string) map[string]any { return map[string]any{"template": "static", "tariff": ref} }, true, false},
+		{"custom yaml", func(ref string) map[string]any { return map[string]any{"yaml": "tariff: " + ref} }, true, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.NoError(t, db.NewInstance("sqlite", ":memory:"))
-			config.Reset()
+		for _, target := range []string{"/?unused=1", "/"} {
+			t.Run(tc.name+target, func(t *testing.T) {
+				require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+				config.Reset()
 
-			tariffConfig, err := config.AddConfig(templates.Tariff, map[string]any{"type": "fixed"})
-			require.NoError(t, err)
-			require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&tariffConfig, nil)))
-			ref := config.NameForID(tariffConfig.ID)
-
-			if tc.circuit != nil {
-				circuitConfig, err := config.AddConfig(templates.Circuit, tc.circuit(ref))
+				tariffConfig, err := config.AddConfig(templates.Tariff, map[string]any{"type": "fixed"})
 				require.NoError(t, err)
-				require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice[api.Circuit](&circuitConfig, nil)))
-			}
+				require.NoError(t, config.Tariffs().Add(config.NewConfigurableDevice[api.Tariff](&tariffConfig, nil)))
+				ref := config.NameForID(tariffConfig.ID)
 
-			req := httptest.NewRequest(http.MethodDelete, "/?unused=1", nil)
-			req = mux.SetURLVars(req, map[string]string{"class": "tariff", "id": strconv.Itoa(tariffConfig.ID)})
-			rec := httptest.NewRecorder()
-			deleteDeviceHandler(deleteCircuitTestSite{})(rec, req)
+				if tc.circuit != nil {
+					circuitConfig, err := config.AddConfig(templates.Circuit, tc.circuit(ref))
+					require.NoError(t, err)
+					require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice[api.Circuit](&circuitConfig, nil)))
+				}
 
-			_, err = config.Tariffs().ByName(ref)
-			assert.Equal(t, tc.keep, err == nil)
-		})
+				req := httptest.NewRequest(http.MethodDelete, target, nil)
+				req = mux.SetURLVars(req, map[string]string{"class": "tariff", "id": strconv.Itoa(tariffConfig.ID)})
+				rec := httptest.NewRecorder()
+				deleteDeviceHandler(deleteCircuitTestSite{})(rec, req)
+
+				_, err = config.Tariffs().ByName(ref)
+				assert.Equal(t, tc.refuse || tc.keep && target != "/", err == nil)
+			})
+		}
 	}
 }
