@@ -187,14 +187,14 @@ func TestEffectivePriceAndCo2(t *testing.T) {
 	s := &Site{tariffs: &tariff.Tariffs{Grid: fixed(0.3), FeedIn: fixed(0.08), Co2: fixed(400)}}
 
 	// a quarter each from grid and pv, half from the battery
-	assert.InDelta(t, 0.3*0.25+0.08*0.25+0.2*0.5, *s.effectivePrice(0.25, 0.5, new(0.2)), 1e-9)
+	assert.InDelta(t, 0.3*0.25+0.08*0.25+0.2*0.5, *s.effectivePrice(s.tariffs.Grid, 0.25, 0.5, new(0.2)), 1e-9)
 	assert.InDelta(t, 400*0.25+500*0.5, *s.effectiveCo2(0.25, 0.5, new(500.0)), 1e-9)
 
 	// unknown stored energy is valued like pv
-	assert.InDelta(t, 0.3*0.25+0.08*0.75, *s.effectivePrice(0.25, 0.5, nil), 1e-9)
+	assert.InDelta(t, 0.3*0.25+0.08*0.75, *s.effectivePrice(s.tariffs.Grid, 0.25, 0.5, nil), 1e-9)
 	assert.InDelta(t, 400*0.25, *s.effectiveCo2(0.25, 0.5, nil), 1e-9)
 
 	s.tariffs = &tariff.Tariffs{}
-	assert.Nil(t, s.effectivePrice(0.25, 0.5, new(0.2)))
+	assert.Nil(t, s.effectivePrice(s.tariffs.Grid, 0.25, 0.5, new(0.2)))
 	assert.Nil(t, s.effectiveCo2(0.25, 0.5, new(500.0)))
 }

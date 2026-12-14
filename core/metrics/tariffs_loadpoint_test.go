@@ -1,0 +1,128 @@
+package metrics
+
+import (
+	"testing"
+	"time"
+
+	"github.com/evcc-io/evcc/db"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestLoadpointGridPrice(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	require.NoError(t, SetupSchema())
+
+	entities := make(map[string]entity)
+	for _, group := range []string{PV, Grid, Home, Loadpoint} {
+		e := entity{Name: group, Group: group}
+		require.NoError(t, db.Instance.FirstOrCreate(&e, entity{Name: group}).Error)
+		entities[group] = e
+	}
+
+	base := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+	slot := func(i int) time.Time { return base.Add(time.Duration(i) * 15 * time.Minute) }
+	price := func(v float64) *float64 { return &v }
+
+	// slot 0: pv covers home, the heat pump runs from the grid at its own price
+	require.NoError(t, persist(entities[PV], slot(0), 1, 0, nil, false))
+	require.NoError(t, persist(entities[Home], slot(0), 1, 0, nil, false))
+	require.NoError(t, persist(entities[Loadpoint], slot(0), 2, 0, nil, false))
+	require.NoError(t, persist(entities[Grid], slot(0), 2, 0, nil, false))
+	require.NoError(t, PersistTariffs(slot(0), price(0.35), price(0.07), nil, nil))
+	require.NoError(t, (&Collector{entity: entities[Loadpoint]}).PersistGridTariff(slot(0), 0.23))
+
+	// slot 1: no own price persisted, the site price applies
+	require.NoError(t, persist(entities[Home], slot(1), 1, 0, nil, false))
+	require.NoError(t, persist(entities[Loadpoint], slot(1), 1, 0, nil, false))
+	require.NoError(t, persist(entities[Grid], slot(1), 2, 0, nil, false))
+	require.NoError(t, PersistTariffs(slot(1), price(0.35), price(0.07), nil, nil))
+
+	res, err := QueryFlow(slot(0), slot(2))
+	require.NoError(t, err)
+
+	flow := func(from, to string) Flow {
+		for _, f := range res.Flows {
+			if f.From == from && f.To == to {
+				return f
+			}
+		}
+		return Flow{}
+	}
+
+	// heat pump: 2 kWh at 0.23 plus 1 kWh at 0.35
+	assert.InDelta(t, 2*0.23+1*0.35, flow(Grid, Loadpoint).Cost, 1e-9)
+	// house: pv at the feed-in price, then 1 kWh grid at 0.35
+	assert.InDelta(t, 1*0.35, flow(Grid, Home).Cost, 1e-9)
+	assert.InDelta(t, 1*0.07, flow(PV, Home).Cost, 1e-9)
+
+	// grid import cost follows the split
+	require.NotNil(t, res.Cost)
+	assert.InDelta(t, 2*0.23+1*0.35+1*0.35, res.Cost.Import, 1e-9)
+	// savings reference: the heat pump's 2 kWh at 0.23 instead of 0.35, out of 5 kWh consumption
+	assert.InDelta(t, 0.35+2*(0.23-0.35)/5, res.Cost.AvgGrid, 1e-9)
+
+	// per entity
+	for _, e := range res.Entities {
+		if e.Group == Loadpoint {
+			assert.InDelta(t, 2*0.23+1*0.35, e.Flows[0].Cost, 1e-9)
+		}
+	}
+
+	// grid chart, per slot and per bucket
+	gridCost := func(agg string) float64 {
+		series, err := QueryEnergy(slot(0), slot(2), agg, false)
+		require.NoError(t, err)
+		var res float64
+		for _, s := range series {
+			for _, d := range s.Data {
+				if s.Group == Grid && d.Cost != nil {
+					res += *d.Cost
+				}
+			}
+		}
+		return res
+	}
+	for _, agg := range []string{"15m", "hour"} {
+		assert.InDelta(t, 2*0.23+2*0.35, gridCost(agg), 1e-9, agg)
+	}
+}
+
+// a loadpoint with an own tariff is compared with that tariff's average, not the site's
+func TestOwnPriceReference(t *testing.T) {
+	for _, tc := range []struct {
+		own      [2]float64
+		expAvg   float64
+		expSaved float64
+	}{
+		{[2]float64{0.2, 0.2}, 0.2, 0},   // constant own tariff, a swinging site tariff saves nothing
+		{[2]float64{0.1, 0.3}, 0.2, 0.1}, // charging in the cheaper own slot is load shifting
+	} {
+		require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+		require.NoError(t, SetupSchema())
+
+		entities := make(map[string]entity)
+		for _, group := range []string{Grid, Home, Loadpoint} {
+			e := entity{Name: group, Group: group}
+			require.NoError(t, db.Instance.FirstOrCreate(&e, entity{Name: group}).Error)
+			entities[group] = e
+		}
+
+		base := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Now().Location())
+		for i, site := range []float64{0.1, 0.5} {
+			ts := base.Add(time.Duration(i) * 15 * time.Minute)
+			energy := float64(1 - i) // the heat pump runs in the first slot only
+			require.NoError(t, persist(entities[Grid], ts, energy, 0, nil, false))
+			require.NoError(t, persist(entities[Home], ts, 0, 0, nil, false))
+			require.NoError(t, persist(entities[Loadpoint], ts, energy, 0, nil, false))
+			require.NoError(t, PersistTariffs(ts, &site, nil, nil, nil))
+			require.NoError(t, (&Collector{entity: entities[Loadpoint]}).PersistGridTariff(ts, tc.own[i]))
+		}
+
+		res, err := QueryFlow(base, base.Add(30*time.Minute))
+		require.NoError(t, err)
+		require.NotNil(t, res.Cost)
+		assert.InDelta(t, tc.expAvg, res.Cost.AvgGrid, 1e-9, "own %v", tc.own)
+		assert.InDelta(t, tc.expSaved, res.Cost.AvgGrid*1-tc.own[0], 1e-9, "own %v", tc.own)
+	}
+}
