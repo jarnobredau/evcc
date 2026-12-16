@@ -3,6 +3,7 @@ products:
   - brand: Enphase
     description:
       generic: IQ Gateway
+capabilities: ["battery-control"]
 requirements:
 discovery:
   mdns: ["_enphase-envoy._tcp"]
@@ -27,6 +28,16 @@ params:
       de: "Wähle 'iq' falls die neuere 'IQ Battery' Generation installiert ist. Standardeinstellung 'ac' für die ältere 'AC Battery' Generation."
     default: ac
     choice: ["ac", "iq"]
+    advanced: true
+    usages: ["battery"]
+  - name: batterycontrol
+    description:
+      en: Battery control
+      de: Batteriesteuerung
+    help:
+      en: "IQ Battery only. Uses an undocumented gateway API, tested with firmware D8.3.6005 and D8.3.6022. Grid charging must be allowed in the Enphase settings, and the battery reserve still applies. If evcc stops unexpectedly, the last mode stays active until evcc sets a new one."
+      de: "Nur IQ Battery. Nutzt eine nicht dokumentierte Schnittstelle des Gateways, getestet mit Firmware D8.3.6005 und D8.3.6022. Laden aus dem Netz muss in den Enphase-Einstellungen erlaubt sein, die Batteriereserve gilt weiterhin. Wird evcc unerwartet beendet, bleibt der letzte Modus aktiv, bis evcc einen neuen setzt."
+    type: bool
     advanced: true
     usages: ["battery"]
   - preset: battery-params
@@ -247,5 +258,34 @@ render: |
     cache: {{ .cache }}
     timeout: {{ .timeout }}
     jq: '[.[].devices[] | select(.percentFull != null) | .percentFull] | add / length'
+  {{- if and (eq .battery_type "iq") .batterycontrol }}
+  batterymodes: [normal, holddischarge, charge, holdcharge, discharge]
+  batterymode:
+    source: watchdog # a gateway restart drops the override
+    timeout: 10m
+    reset: 1
+    set:
+      source: map
+      values:
+        1: -1 # normal: no override
+        2: 4 # holddischarge: No Discharge
+        3: 2 # charge: Charge From Grid
+        4: 5 # holdcharge: Discharge to Load
+        5: 3 # discharge: Discharge to Grid
+      set:
+        source: http
+        uri: {{ .schema }}://{{ .host }}/ivp/sc/sched
+        method: POST
+        headers:
+          content-type: application/json
+        {{- if .token }}
+        auth:
+          type: bearer
+          token: {{ .token }}
+        insecure: true
+        {{- end }}
+        timeout: {{ .timeout }}
+        body: '{"acb_debug_mode": ${batteryMode}}'
+  {{- end }}
   {{- include "battery-params" . }}
   {{- end }}
