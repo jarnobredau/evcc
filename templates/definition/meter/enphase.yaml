@@ -5,6 +5,9 @@ products:
       generic: IQ Gateway
 capabilities: ["battery-control"]
 requirements:
+  description:
+    de: Aktive Batteriesteuerung ist nur mit der IQ Battery möglich, nicht mit der älteren AC Battery.
+    en: Active battery control is only available for the IQ Battery, not for the older AC Battery.
 discovery:
   mdns: ["_enphase-envoy._tcp"]
   mac: ["001DC0"]
