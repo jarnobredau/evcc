@@ -658,6 +658,11 @@ func cleanupCircuitRef(key, name string) {
 		if err := configurable.Update(conf.Other, dev.Instance()); err != nil {
 			log.ERROR.Printf("cleanup circuit %s reference %s: %v", key, conf.Name, err)
 		}
+
+		// the running circuit resolves its tariff on use
+		if c, ok := dev.Instance().(interface{ SetTariffRef(string) }); ok && key == "tariff" {
+			c.SetTariffRef("")
+		}
 	}
 }
 

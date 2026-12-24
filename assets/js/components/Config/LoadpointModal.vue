@@ -665,7 +665,7 @@ import {
 	discardTariffs,
 	removeUnusedTariff,
 } from "./DeviceModal";
-import { getModal, openModal, replaceModal, closeModal } from "@/configModal";
+import { getModal, isNestedIn, openModal, replaceModal, closeModal } from "@/configModal";
 import {
 	CHARGE_MODE,
 	GRID_CONNECTION,
@@ -753,6 +753,7 @@ export default {
 	data() {
 		return {
 			isModalVisible: false,
+			coveredByNested: false,
 			saving: false,
 			values: deepClone(defaultValues) as ConfigLoadpoint,
 			baseline: JSON.stringify(defaultValues),
@@ -1066,7 +1067,12 @@ export default {
 					if (this.id) {
 						this.loadConfiguration();
 					}
+				} else if (this.id && !this.coveredByNested) {
+					// references may be gone since the last open, e.g. a deleted tariff
+					this.loadConfiguration();
 				}
+			} else {
+				this.coveredByNested = isNestedIn("loadpoint");
 			}
 		},
 		id(newId) {

@@ -245,6 +245,17 @@
 								<DeviceTags :tags="tariffTags" :currency="currency" />
 							</template>
 						</DeviceCard>
+						<TariffCard
+							v-for="tariff in loadpointTariffs"
+							:key="tariff.name"
+							:tariff="tariff"
+							tariff-type="loadpoint"
+							:has-error="hasDeviceError('tariff', tariff.name)"
+							:tags="loadpointTariffTags(tariff.name)"
+							:currency="currency"
+							@edit="openModal('tariff', { type: 'loadpoint', id: tariff.id })"
+							@enable="handleDisable('tariff', tariff.id, false)"
+						/>
 					</div>
 					<div v-else class="p-0 config-list box-pull-out">
 						<TariffCard
@@ -1048,7 +1059,7 @@ export default defineComponent({
 				{
 					slug: "tariffs",
 					icon: "shopicon-regular-receivepayment",
-					count: this.tariffsYamlSource ? 1 : configuredTariffCount,
+					count: configuredTariffCount + (this.tariffsYamlSource ? 1 : 0),
 					error:
 						this.hasClassError("tariff") ||
 						this.tariffs.some((t) => this.hasDeviceError("tariff", t.name)),

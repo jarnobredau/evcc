@@ -102,6 +102,66 @@ test.describe("loadpoint tariff", async () => {
     await expect(tariffCard).toHaveCount(0);
   });
 
+  test("reopen after deleting the tariff", async ({ page }) => {
+    await start();
+    await page.goto("/#/config");
+
+    const lpModal = page.getByTestId("loadpoint-modal");
+    const tariffModal = page.getByTestId("tariff-modal");
+    const tariffCard = page.getByTestId("tariff-loadpoint");
+    const editLoadpoint = page.getByTestId("loadpoint").getByRole("button", { name: "edit" });
+
+    await newLoadpoint(page, "Heat pump", LoadpointType.Heating);
+    await addDemoCharger(page, LoadpointType.Heating);
+    await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
+    await addTariff(page, "Heat pump tariff", "23");
+    await lpModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(lpModal);
+
+    await editLoadpoint.click();
+    await expectModalVisible(lpModal);
+    await lpModal.getByRole("button", { name: "Close" }).click();
+    await expectModalHidden(lpModal);
+
+    await tariffCard.getByRole("button", { name: "edit" }).click();
+    await expectModalVisible(tariffModal);
+    await tariffModal.getByRole("button", { name: "Delete" }).click();
+    await expectModalHidden(tariffModal);
+    await expect(tariffCard).toHaveCount(0);
+
+    await editLoadpoint.click();
+    await expectModalVisible(lpModal);
+    await expect(lpModal.getByRole("button", { name: "Add grid import tariff" })).toBeVisible();
+    await lpModal.getByLabel("Title").fill("Boiler");
+    await lpModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(lpModal);
+    await expect(page.getByTestId("loadpoint")).toContainText("Boiler");
+  });
+
+  test("edit next to yaml tariffs", async ({ page }) => {
+    await start("config-with-tariffs.evcc.yaml");
+    await page.goto("/#/config");
+
+    const lpModal = page.getByTestId("loadpoint-modal");
+    const tariffModal = page.getByTestId("tariff-modal");
+    const tariffCard = page.getByTestId("tariff-loadpoint");
+
+    await newLoadpoint(page, "Heat pump", LoadpointType.Heating);
+    await addDemoCharger(page, LoadpointType.Heating);
+    await lpModal.getByRole("link", { name: "Advanced configuration" }).click();
+    await addTariff(page, "Heat pump tariff", "23");
+    await lpModal.getByRole("button", { name: "Save" }).click();
+    await expectModalHidden(lpModal);
+
+    await expect(page.getByTestId("tariffs-legacy")).toBeVisible();
+    await tariffCard.getByRole("button", { name: "edit" }).click();
+    await expectModalVisible(tariffModal);
+    await tariffModal.getByLabel("Price").fill("25");
+    await tariffModal.getByRole("button", { name: "Validate & save" }).click();
+    await expectModalHidden(tariffModal);
+    await expect(tariffCard).toContainText("25");
+  });
+
   test("circuit tariff", async ({ page }) => {
     await start();
     await page.goto("/#/config");

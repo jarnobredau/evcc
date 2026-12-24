@@ -709,12 +709,14 @@ func (site *Site) collectMetersWithErrors(key string, meters []config.Device[api
 		if err == nil {
 			mm[i].Power = power
 			site.log.DEBUG.Printf("%s %d power: %.0fW", key, i+1, power)
-		} else if !errors.Is(err, api.ErrNotAvailable) {
+		} else {
 			errs[i] = err
-			if b.Len() > 0 {
-				site.log.ERROR.Println("\n" + b.String())
+			if !errors.Is(err, api.ErrNotAvailable) {
+				if b.Len() > 0 {
+					site.log.ERROR.Println("\n" + b.String())
+				}
+				site.log.ERROR.Printf("%s %d power: %v", key, i+1, err)
 			}
-			site.log.ERROR.Printf("%s %d power: %v", key, i+1, err)
 		}
 
 		// energy (production); ignore spurious zero readings (NaN-derived or nightly reset, #30950)

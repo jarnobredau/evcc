@@ -156,7 +156,16 @@ func (c *Circuit) SetTitle(title string) {
 
 // GetTariffRef returns the circuit's own grid tariff reference
 func (c *Circuit) GetTariffRef() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return c.tariffRef
+}
+
+// SetTariffRef sets the circuit's own grid tariff reference
+func (c *Circuit) SetTariffRef(ref string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tariffRef = ref
 }
 
 // GetParentRef returns the parent circuit reference

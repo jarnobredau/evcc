@@ -431,3 +431,45 @@ func TestSmartCostActiveOwnTariff(t *testing.T) {
 		assert.Equal(t, tc.active, site.smartCostActive(lp, siteRate), tc.ref)
 	}
 }
+
+func TestSmartCostSlotsOwnTariff(t *testing.T) {
+	config.Reset()
+	t.Cleanup(config.Reset)
+
+	slot := time.Now().Truncate(tariff.SlotDuration)
+	at := func(i int) time.Time { return slot.Add(time.Duration(i) * tariff.SlotDuration) }
+
+	// starts before and ends after the site's rates, without a price for slot 2
+	dynamic := rateTariff{typ: api.TariffTypePriceForecast, rates: api.Rates{
+		{Start: at(-4), End: at(0), Value: 0.10},
+		{Start: at(0), End: at(1), Value: 0.30},
+		{Start: at(1), End: at(2), Value: 0.18},
+		{Start: at(3), End: at(5), Value: 0.18},
+	}}
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice[api.Tariff](config.Named{Name: "dynamic"}, dynamic)))
+	require.NoError(t, config.Tariffs().Add(config.NewStaticDevice(config.Named{Name: "static"}, fixedTariff(t, 0.10))))
+
+	var planner api.Rates
+	for i, v := range []float64{0.35, 0.35, 0.35, 0.10} {
+		planner = append(planner, api.Rate{Start: at(i), End: at(i + 1), Value: v})
+	}
+	site := &Site{log: util.NewLogger("foo"), tariffs: &tariff.Tariffs{Grid: rateTariff{typ: api.TariffTypePriceForecast, rates: planner}}}
+
+	limit := 0.20
+	for _, tc := range []struct {
+		ref    string
+		demand []float32
+	}{
+		{"", []float32{0, 0, 0, 1000}},
+		{"dynamic", []float32{0, 1000, 0, 1000}},
+		{"static", nil}, // a leftover limit plans no demand
+	} {
+		lp := loadpoint.NewMockAPI(gomock.NewController(t))
+		lp.EXPECT().GetSmartCostLimit().Return(&limit).AnyTimes()
+		lp.EXPECT().EffectiveMaxPower().Return(4000.0).AnyTimes()
+		lp.EXPECT().GetTariffRef().Return(tc.ref).AnyTimes()
+		lp.EXPECT().GetCircuitRef().Return("").AnyTimes()
+
+		assert.Equal(t, tc.demand, applySmartCostLimit(lp, nil, site.smartCostSlots(lp, planner, 4), 4), tc.ref)
+	}
+}

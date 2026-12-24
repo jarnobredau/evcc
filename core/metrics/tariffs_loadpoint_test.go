@@ -127,6 +127,43 @@ func TestOwnPriceReference(t *testing.T) {
 	}
 }
 
+// an own tariff's price counts on idle days too, also once they are rolled up
+func TestOwnPriceReferenceRollup(t *testing.T) {
+	require.NoError(t, db.NewInstance("sqlite", ":memory:"))
+	require.NoError(t, SetupSchema())
+
+	entities := make(map[string]entity)
+	for _, group := range []string{Grid, Home, Loadpoint} {
+		e := entity{Name: group, Group: group}
+		require.NoError(t, db.Instance.FirstOrCreate(&e, entity{Name: group}).Error)
+		entities[group] = e
+	}
+
+	from := time.Date(2026, 9, 1, 0, 0, 0, 0, time.Now().Location())
+	for day, own := range []float64{0.15, 0.35} {
+		ts := from.AddDate(0, 0, day).Add(12 * time.Hour)
+		energy := float64(1 - day) // charging on the cheap day only
+		require.NoError(t, persist(entities[Grid], ts, energy, 0, nil, false))
+		require.NoError(t, persist(entities[Home], ts, 0, 0, nil, false))
+		require.NoError(t, persist(entities[Loadpoint], ts, energy, 0, nil, false))
+		require.NoError(t, PersistTariffs(ts, new(0.3), nil, nil, nil))
+		require.NoError(t, (&Collector{entity: entities[Loadpoint]}).PersistGridTariff(ts, &own, 0))
+	}
+
+	to := from.AddDate(0, 0, 2)
+	avg := func() float64 {
+		res, err := QueryFlow(from, to)
+		require.NoError(t, err)
+		require.NotNil(t, res.Cost)
+		return res.Cost.AvgGrid
+	}
+	require.InDelta(t, 0.25, avg(), 1e-9)
+
+	require.NoError(t, rollupDays(to.AddDate(0, 0, 1)))
+	require.Len(t, rolled(t), 2)
+	assert.InDelta(t, 0.25, avg(), 1e-9)
+}
+
 func testEntity(t *testing.T, group, name string) entity {
 	t.Helper()
 	e := entity{Name: name, Group: group, Title: name}

@@ -20,6 +20,7 @@
 		:usage="templateUsage"
 		:tags-usage="selectedType"
 		:on-configuration-loaded="onConfigurationLoaded"
+		@save="handleSave"
 		@added="(name) => emitChanged('added', name)"
 		@updated="() => emitChanged('updated')"
 		@removed="() => emitChanged('removed')"
@@ -201,6 +202,7 @@ export default defineComponent({
 		return {
 			extMeterUsage: "charge" as MeterTemplateUsage,
 			circuit: "",
+			saving: {} as { name?: string; type?: MeterType; circuit?: string },
 			selectedTemplate: null as string | null,
 			iconChoices: ICONS,
 			initialValues,
@@ -355,9 +357,19 @@ export default defineComponent({
 			// This triggers product reload via effectiveUsage computed property change
 			this.selectedTemplate = null;
 		},
+		// the user may close the dialog before the save is through, which clears id, type and circuit
+		handleSave() {
+			this.saving = {
+				name: this.isNew ? undefined : `db:${this.id}`,
+				type: this.selectedType,
+				circuit: this.circuit,
+			};
+		},
 		async emitChanged(action: "added" | "updated" | "removed", name?: string) {
-			const type = this.selectedType;
-			const result = { action, name: name ?? `db:${this.id}`, type, circuit: this.circuit };
+			const result =
+				action === "removed"
+					? { action, name: `db:${this.id}`, type: this.selectedType }
+					: { action, ...this.saving, name: name ?? this.saving.name };
 			this.$emit("changed", result);
 		},
 		async convertToConsumer() {

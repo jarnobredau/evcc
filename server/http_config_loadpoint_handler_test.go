@@ -10,6 +10,7 @@ import (
 
 	"github.com/evcc-io/evcc/api"
 	"github.com/evcc-io/evcc/api/globalconfig"
+	"github.com/evcc-io/evcc/core/circuit"
 	"github.com/evcc-io/evcc/core/keys"
 	"github.com/evcc-io/evcc/core/loadpoint"
 	"github.com/evcc-io/evcc/db"
@@ -275,11 +276,14 @@ func TestCleanupCircuitTariffRef(t *testing.T) {
 
 	conf, err := config.AddConfig(templates.Circuit, map[string]any{"template": "static", "tariff": ref}, config.WithProperties(config.Properties{Type: "template"}))
 	require.NoError(t, err)
-	require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice[api.Circuit](&conf, nil)))
+	instance, err := circuit.NewConfigurableFromConfig(t.Context(), map[string]any{"tariff": ref})
+	require.NoError(t, err)
+	require.NoError(t, config.Circuits().Add(config.NewConfigurableDevice(&conf, instance)))
 
 	cleanupCircuitRef("tariff", ref)
 
 	dev, err := config.Circuits().ByName(config.NameForID(conf.ID))
 	require.NoError(t, err)
 	assert.NotContains(t, dev.Config().Other, "tariff")
+	assert.Empty(t, instance.(*circuit.Circuit).GetTariffRef(), "running circuit")
 }
