@@ -50,7 +50,7 @@ type flowDay struct {
 
 // flowVersion is the version of what a day sums up to. Raise it with every
 // change to the attribution, the pricing or the fields of flowAcc.
-const flowVersion = 1
+const flowVersion = 3
 
 func (flowDay) TableName() string {
 	return "meters_flows_daily"
@@ -288,9 +288,9 @@ func rollupChunk(days [][2]int64) error {
 			return err
 		}
 		stock = acc.Battery
-		// most entities are idle on a given day
+		// most entities are idle on a given day, an own price still counts for the average
 		maps.DeleteFunc(acc.Entities, func(_ int, e *flowEntity) bool {
-			return e.Metered == 0 && e.Flows == [3]flowSum{}
+			return e.Metered == 0 && e.OwnSlots == 0 && e.Flows == [3]flowSum{}
 		})
 		data, err := json.Marshal(acc)
 		if err != nil {
@@ -401,7 +401,12 @@ func sumEnergy(buckets [][2]int64, perSlot bool, ids []int) ([]energySum, error)
 		args = append(args, ids)
 	}
 
-	return scanEnergy(db.Instance.Raw(query+` GROUP BY e.id, `+start, args...))
+	sums, err := scanEnergy(db.Instance.Raw(query+` GROUP BY e.id, `+start, args...))
+	if err != nil {
+		return nil, err
+	}
+
+	return sums, applyGridCostDeltas(sums, buckets, perSlot)
 }
 
 // scanEnergy scans by hand, gorm's reflective scan dominates long periods

@@ -57,6 +57,13 @@ func DeleteTariffs(from, to time.Time, usage string) (int64, error) {
 			return tx.Where("ts >= ? AND ts < ?", from.Unix(), to.Unix())
 		}
 
+		// the loadpoints' own grid prices go with the grid price
+		if usage == "" || usage == "grid" {
+			if err := inRange().Delete(new(loadpointTariff)).Error; err != nil {
+				return err
+			}
+		}
+
 		if usage == "" {
 			res := inRange().Delete(new(tariffValue))
 			rows = res.RowsAffected

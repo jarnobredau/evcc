@@ -416,7 +416,7 @@ func (site *Site) loadpointRequest(lp loadpoint.API, minLen int, firstSlotDurati
 			demand = continuousDemand(lp, minLen)
 		}
 		// add smartcost limit, precondition and plan goal, if configured
-		demand = applySmartCostLimit(lp, demand, planner, minLen)
+		demand = applySmartCostLimit(lp, demand, site.smartCostSlots(lp, planner, minLen), minLen)
 		if automatic {
 			var held float64
 			var start time.Time
@@ -1228,6 +1228,32 @@ func planDemand(plan api.Rates, energy float64, now time.Time, minLen int) []flo
 	}
 
 	return demand
+}
+
+// smartCostSlots returns the prices the loadpoint's smart cost limit acts on, one per request slot.
+// An own tariff may start or end elsewhere than the site's, its missing slots never meet the limit.
+func (site *Site) smartCostSlots(lp loadpoint.API, planner api.Rates, minLen int) api.Rates {
+	if lp.GetSmartCostLimit() == nil || site.ownPlannerTariff(lp) == nil {
+		return planner
+	}
+
+	rates := site.loadpointRates(lp, nil)
+	now := time.Now()
+	slot := now.Truncate(tariff.SlotDuration)
+
+	return lo.Times(minLen, func(i int) api.Rate {
+		start := slot.Add(time.Duration(i) * tariff.SlotDuration)
+		ts := start
+		if i == 0 {
+			ts = now
+		}
+
+		res := api.Rate{Start: start, End: start.Add(tariff.SlotDuration), Value: math.Inf(1)}
+		if r, err := rates.At(ts); err == nil {
+			res.Value = r.Value
+		}
+		return res
+	})
 }
 
 // TODO remove once smart cost limit usage becomes obsolete
