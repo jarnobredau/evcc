@@ -1253,75 +1253,167 @@ func TestFixedDemandModelledEnergyPlan(t *testing.T) {
 	assert.True(t, lp.fixedDemandModelled())
 }
 
-type recoverableBattery struct {
+// overrideBattery records writes and tracks its override like a persistent battery controller
+type overrideBattery struct {
 	api.Meter
-	api.BatteryController
-	attempts int
+	owned  bool
+	err    error
+	writes []api.BatteryMode
+}
+
+func (b *overrideBattery) BatteryModes() []api.BatteryMode {
+	return []api.BatteryMode{api.BatteryNormal, api.BatteryHoldDischarge, api.BatteryCharge, api.BatteryDischarge}
+}
+
+func (b *overrideBattery) SetBatteryMode(mode api.BatteryMode) error {
+	b.writes = append(b.writes, mode)
+	b.owned = b.owned || mode != api.BatteryNormal
+	if b.err == nil && mode == api.BatteryNormal {
+		b.owned = false
+	}
+	return b.err
+}
+
+func (b *overrideBattery) RestoreBatteryMode() error {
+	if !b.owned {
+		return nil
+	}
+	return b.SetBatteryMode(api.BatteryNormal)
+}
+
+// recoveryOnly hides the controller of a battery with disabled control
+type recoveryOnly struct {
+	api.Meter
+	api.BatteryModeRestorer
+}
+
+func overrideSite(meters ...api.Meter) *Site {
+	site := &Site{log: util.NewLogger("battery")}
+	for i, m := range meters {
+		site.batteryMeters = append(site.batteryMeters, config.NewStaticDevice(config.Named{Name: string(rune('a' + i))}, m))
+	}
+	return site
 }
 
 func TestBatteryReappliesModeAfterLostAcknowledgement(t *testing.T) {
-	ctrl := batteryControllerMock(gomock.NewController(t))
-	bat := &recoverableBattery{BatteryController: ctrl}
-	site := &Site{
-		log:           util.NewLogger("battery"),
-		batteryMeters: []config.Device[api.Meter]{config.NewStaticDevice(config.Named{Name: "iq"}, api.Meter(bat))},
-	}
-	gomock.InOrder(
-		ctrl.EXPECT().SetBatteryMode(api.BatteryHoldDischarge),
-		ctrl.EXPECT().SetBatteryMode(api.BatteryCharge).Return(errors.New("response lost")),
-		ctrl.EXPECT().SetBatteryMode(api.BatteryHoldDischarge),
-	)
-	for _, mode := range []api.BatteryMode{api.BatteryHoldDischarge, api.BatteryCharge, api.BatteryHoldDischarge, api.BatteryHoldDischarge} {
-		assert.NoError(t, site.SetBatteryModeExternal(mode))
+	bat := new(overrideBattery)
+	site := overrideSite(bat)
+
+	for _, tc := range []struct {
+		mode api.BatteryMode
+		err  error
+	}{
+		{api.BatteryHoldDischarge, nil},
+		{api.BatteryCharge, errors.New("response lost")},
+		{api.BatteryHoldDischarge, nil},
+		{api.BatteryHoldDischarge, nil},
+	} {
+		bat.err = tc.err
+		assert.NoError(t, site.SetBatteryModeExternal(tc.mode))
 		site.updateBatteryMode(false, false, api.Rate{})
 	}
-	assert.Zero(t, bat.attempts)
-	assert.Equal(t, api.BatteryHoldDischarge, site.batteryModeApplied["iq"])
+
+	assert.Equal(t, []api.BatteryMode{api.BatteryHoldDischarge, api.BatteryCharge, api.BatteryHoldDischarge}, bat.writes)
 }
 
 func TestRecoveryOnlyBatteryWithActivePeer(t *testing.T) {
-	ctrl := batteryControllerMock(gomock.NewController(t))
-	disabled := &recoverableBattery{}
-	recoveryOnly := &struct {
-		api.Meter
-		api.BatteryModeRestorer
-	}{BatteryModeRestorer: disabled}
-	site := &Site{
-		log: util.NewLogger("battery"),
-		batteryMeters: []config.Device[api.Meter]{
-			config.NewStaticDevice(config.Named{Name: "disabled"}, api.Meter(recoveryOnly)),
-			config.NewStaticDevice(config.Named{Name: "active"}, api.Meter(&recoverableBattery{BatteryController: ctrl})),
-		},
-	}
-	ctrl.EXPECT().SetBatteryMode(api.BatteryCharge)
-	site.updateBatteryMode(true, false, api.Rate{})
-	site.updateBatteryMode(true, false, api.Rate{})
-	assert.Equal(t, 2, disabled.attempts)
-}
+	disabled := &overrideBattery{owned: true, err: errors.New("offline")}
+	active := new(overrideBattery)
+	site := overrideSite(&recoveryOnly{BatteryModeRestorer: disabled}, active)
 
-func (b *recoverableBattery) RestoreBatteryMode() (bool, error) {
-	b.attempts++
-	if b.attempts == 1 {
-		return false, errors.New("gateway unavailable")
+	site.updateBatteryMode(true, false, api.Rate{})
+	disabled.err = nil
+	for range 2 {
+		site.updateBatteryMode(true, false, api.Rate{})
 	}
-	return true, nil
+
+	assert.Equal(t, []api.BatteryMode{api.BatteryNormal, api.BatteryNormal}, disabled.writes)
+	assert.Equal(t, []api.BatteryMode{api.BatteryCharge}, active.writes)
 }
 
 func TestIdleBatteryRetriesRecovery(t *testing.T) {
-	ctrl := batteryControllerMock(gomock.NewController(t))
-	bat := &recoverableBattery{BatteryController: ctrl}
-	site := &Site{
-		log:                util.NewLogger("battery"),
-		batteryMeters:      []config.Device[api.Meter]{config.NewStaticDevice(config.Named{Name: "iq"}, api.Meter(bat))},
-		batteryModeApplied: map[string]api.BatteryMode{"iq": api.BatteryHoldDischarge},
+	bat := &overrideBattery{owned: true, err: errors.New("offline")}
+	site := overrideSite(bat)
+
+	site.updateBatteryMode(false, false, api.Rate{})
+	bat.err = nil
+	for range 2 {
+		site.updateBatteryMode(false, false, api.Rate{})
 	}
-	site.updateBatteryMode(false, false, api.Rate{})
-	assert.NotContains(t, site.batteryModeApplied, "iq") // a failed release leaves the gateway mode uncertain
-	site.updateBatteryMode(false, false, api.Rate{})
-	assert.Equal(t, 2, bat.attempts)
-	assert.NotContains(t, site.batteryModeApplied, "iq") // released override is applied again on demand
-	ctrl.EXPECT().SetBatteryMode(api.BatteryDischarge)
-	site.updateBatteryMode(false, true, api.Rate{})
-	site.updateBatteryMode(false, true, api.Rate{})
-	assert.Equal(t, 2, bat.attempts)
+	assert.Equal(t, []api.BatteryMode{api.BatteryNormal, api.BatteryNormal}, bat.writes)
+
+	for range 2 {
+		site.updateBatteryMode(false, true, api.Rate{})
+	}
+	assert.Equal(t, []api.BatteryMode{api.BatteryNormal, api.BatteryNormal, api.BatteryDischarge}, bat.writes)
+}
+
+// TestReplacedBatteryConfig guards that the old configuration releases its override and the
+// new one takes over the active mode
+func TestReplacedBatteryConfig(t *testing.T) {
+	old := new(overrideBattery)
+	site := overrideSite(old)
+
+	replace := func(m api.Meter) {
+		site.batteryMeters[0] = config.NewStaticDevice(site.batteryMeters[0].Config(), m)
+		for range 2 {
+			site.updateBatteryMode(true, false, api.Rate{})
+		}
+	}
+
+	replace(old)
+	assert.Equal(t, []api.BatteryMode{api.BatteryCharge}, old.writes)
+
+	// control turned off and on again
+	replace(&recoveryOnly{BatteryModeRestorer: old})
+	assert.Equal(t, []api.BatteryMode{api.BatteryCharge, api.BatteryNormal}, old.writes)
+	replace(old)
+	assert.Equal(t, []api.BatteryMode{api.BatteryCharge, api.BatteryNormal, api.BatteryCharge}, old.writes)
+
+	// another device
+	other := new(overrideBattery)
+	replace(other)
+	assert.False(t, old.owned)
+	assert.Equal(t, []api.BatteryMode{api.BatteryCharge}, other.writes)
+}
+
+func TestShutdownBatteryMode(t *testing.T) {
+	offline := errors.New("offline")
+
+	for _, tc := range []struct {
+		name  string
+		owned bool // override of a previous run
+		setup func(site *Site, bat *overrideBattery)
+	}{
+		{"recovery failed", true, func(site *Site, bat *overrideBattery) {
+			bat.err = offline
+			site.updateBatteryMode(false, false, api.Rate{})
+		}},
+		{"release failed", false, func(site *Site, bat *overrideBattery) {
+			site.updateBatteryMode(true, false, api.Rate{})
+			bat.err = offline
+			for range 3 {
+				site.updateBatteryMode(false, false, api.Rate{})
+			}
+		}},
+		{"first switch failed", false, func(site *Site, bat *overrideBattery) {
+			bat.err = offline
+			site.updateBatteryMode(true, false, api.Rate{})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bat := &overrideBattery{owned: tc.owned}
+			site := overrideSite(bat)
+			tc.setup(site, bat)
+			assert.True(t, bat.owned)
+
+			bat.err, bat.writes = nil, nil
+			site.shutdownBatteryMode()
+			assert.False(t, bat.owned)
+
+			// a cycle still running must not take over again
+			site.updateBatteryMode(true, false, api.Rate{})
+			assert.Equal(t, []api.BatteryMode{api.BatteryNormal}, bat.writes)
+		})
+	}
 }

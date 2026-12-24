@@ -38,7 +38,7 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 		BatteryMode               *plugin.Config // optional
 		BatteryModes              []string       // optional, modes supported by batteryMode if it cannot report them itself
 		GridChargeExempt          bool           // optional, inverter limits its own grid import
-		BatteryModeRecoveryKey    string         // optional, releases a lingering batteryMode override after restart
+		BatteryModeRecoveryKey    *plugin.Config // optional, device identity, releases a lingering batteryMode override after restart
 		BatteryModeRecoveryOnly   bool
 	}
 
@@ -149,13 +149,18 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 				}
 				return modeS(int64(mode))
 			})
-			if cc.BatteryModeRecoveryKey != "" {
+
+			recoveryKeyG, err := cc.BatteryModeRecoveryKey.StringGetter(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("battery mode recovery key: %w", err)
+			}
+			if recoveryKeyG != nil {
 				if !slices.Contains(modes, api.BatteryNormal) {
 					return nil, errors.New("battery mode recovery requires normal mode")
 				}
 				persistent := &persistentBatteryController{
 					BatteryController: ctrl,
-					key:               "battery.override." + cc.BatteryModeRecoveryKey,
+					idG:               recoveryKeyG,
 				}
 				implement.Has[api.BatteryModeRestorer](m, persistent)
 				if cc.BatteryModeRecoveryOnly {
