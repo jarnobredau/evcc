@@ -126,6 +126,10 @@ type Site struct {
 	batteryModeExternalTimer time.Time                  // Battery mode timer for external control
 	batteryModeApplied       map[string]api.BatteryMode // Battery mode last applied per battery meter
 
+	batteryModeMu       sync.Mutex                         // serializes battery mode updates with the release on shutdown
+	batteryModeShutdown bool                               // batteries are released, no further updates
+	batteryModeRestorer map[string]api.BatteryModeRestorer // restorer last seen per battery meter
+
 	optimizer optimizerState // optimizer runs, cached results and suggestions
 
 	solarScaleCached func() (float64, error) // util.Cached wrapper around querySolarScale
@@ -393,7 +397,7 @@ func (site *Site) Boot(log *util.Logger, loadpoints []*Loadpoint, tariffs *tarif
 	}
 
 	// revert battery mode on shutdown
-	shutdown.Register(site.revertBatteryMode)
+	shutdown.Register(site.shutdownBatteryMode)
 
 	return nil
 }

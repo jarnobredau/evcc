@@ -68,6 +68,14 @@ func (site *Site) fromTo(requested, m api.BatteryMode) bool {
 func (site *Site) updateBatteryMode(batteryGridChargeActive, batteryGridDischargeActive bool, rate api.Rate) bool {
 	site.expireBatteryModeExternal()
 
+	site.batteryModeMu.Lock()
+	defer site.batteryModeMu.Unlock()
+
+	// a cycle still running on shutdown must not take the batteries over again
+	if site.batteryModeShutdown {
+		return false
+	}
+
 	previous := site.batteryMode
 	batteryMode := site.requiredBatteryMode(batteryGridChargeActive, batteryGridDischargeActive, rate)
 
@@ -88,6 +96,9 @@ func (site *Site) updateBatteryMode(batteryGridChargeActive, batteryGridDischarg
 		batteryMode = api.BatteryHoldDischarge
 	}
 
+	idle := batteryMode == api.BatteryUnknown && !batteryModeModified(site.batteryMode)
+	site.restoreBatteryOverrides(idle)
+
 	applied := maps.Clone(site.batteryModeApplied)
 
 	// called every cycle, even without a new mode, to validate max soc / min soc reserve and to repeat failed writes
@@ -107,6 +118,49 @@ func (site *Site) updateBatteryMode(batteryGridChargeActive, batteryGridDischarg
 	})
 
 	return site.batteryCircuitManaged() && site.batteryMode == api.BatteryCharge && started
+}
+
+// restoreBatteryOverrides releases persistent overrides that are not wanted anymore: of all batteries when idle,
+// of batteries without control, and of batteries whose configuration was replaced
+func (site *Site) restoreBatteryOverrides(idle bool) {
+	if site.batteryModeApplied == nil {
+		site.batteryModeApplied = make(map[string]api.BatteryMode)
+	}
+	if site.batteryModeRestorer == nil {
+		site.batteryModeRestorer = make(map[string]api.BatteryModeRestorer)
+	}
+
+	for _, dev := range site.batteryMeters {
+		name := dev.Config().Name
+		meter := dev.Instance()
+
+		restore := func(restorer api.BatteryModeRestorer) {
+			if err := restorer.RestoreBatteryMode(); err != nil {
+				site.log.ERROR.Printf("restore battery %s: %v", deviceTitleOrName(dev), err)
+			}
+		}
+
+		restorer, ok := api.Cap[api.BatteryModeRestorer](meter)
+
+		if prev := site.batteryModeRestorer[name]; prev != nil && prev != restorer {
+			// the new configuration may address another device, only the old one can release its override
+			restore(prev)
+			// pending, the site mode is applied to the new configuration
+			site.batteryModeApplied[name] = api.BatteryUnknown
+		}
+		site.batteryModeRestorer[name] = restorer
+
+		if !ok || !idle && api.HasCap[api.BatteryController](meter) {
+			continue
+		}
+
+		restore(restorer)
+
+		if idle {
+			// the restorer tracks an outstanding release, don't repeat the write here
+			delete(site.batteryModeApplied, name)
+		}
+	}
 }
 
 // requiredBatteryMode determines required battery mode based on grid charge/discharge and rate
@@ -404,6 +458,18 @@ func (site *Site) revertBatteryMode() {
 	if err := site.applyBatteryMode(api.BatteryNormal); err != nil {
 		site.log.ERROR.Println("battery mode:", err)
 	}
+}
+
+// shutdownBatteryMode releases the batteries for good
+func (site *Site) shutdownBatteryMode() {
+	site.batteryModeMu.Lock()
+	defer site.batteryModeMu.Unlock()
+
+	site.batteryModeShutdown = true
+	site.revertBatteryMode()
+
+	// overrides of a previous run or configuration are not part of the site mode
+	site.restoreBatteryOverrides(true)
 }
 
 // applyBatteryMode applies the mode to each battery. A failed write may still have reached the battery,

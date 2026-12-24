@@ -38,6 +38,8 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 		BatteryMode               *plugin.Config // optional
 		BatteryModes              []string       // optional, modes supported by batteryMode if it cannot report them itself
 		GridChargeExempt          bool           // optional, inverter limits its own grid import
+		BatteryModeRecoveryKey    *plugin.Config // optional, device identity, releases a lingering batteryMode override after restart
+		BatteryModeRecoveryOnly   bool
 	}
 
 	if err := util.DecodeOther(other, &cc); err != nil {
@@ -139,14 +141,34 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 				return nil, errors.New("battery mode: no supported modes, add batteryModes")
 			}
 
-			implement.Has(m, implement.BatteryController(implement.BatteryModes(modes...), func(mode api.BatteryMode) error {
+			ctrl := implement.BatteryController(implement.BatteryModes(modes...), func(mode api.BatteryMode) error {
 				if limitController != nil && slices.Contains(batteryModesSocLimit(), mode) {
 					if err := limitController(mode); err != nil {
 						return err
 					}
 				}
 				return modeS(int64(mode))
-			}))
+			})
+
+			recoveryKeyG, err := cc.BatteryModeRecoveryKey.StringGetter(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("battery mode recovery key: %w", err)
+			}
+			if recoveryKeyG != nil {
+				if !slices.Contains(modes, api.BatteryNormal) {
+					return nil, errors.New("battery mode recovery requires normal mode")
+				}
+				persistent := &persistentBatteryController{
+					BatteryController: ctrl,
+					idG:               recoveryKeyG,
+				}
+				implement.Has[api.BatteryModeRestorer](m, persistent)
+				if cc.BatteryModeRecoveryOnly {
+					return m, nil
+				}
+				ctrl = persistent
+			}
+			implement.Has(m, ctrl)
 
 		case limitController != nil:
 			implement.Has(m, implement.BatteryController(batteryModesSocLimit, limitController))
