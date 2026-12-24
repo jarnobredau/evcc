@@ -145,9 +145,39 @@ func lookupTariff(ref string) api.Tariff {
 	return nil
 }
 
-// ownGridTariff returns the loadpoint's own grid tariff, nil if none is set or available.
+// tariffCircuit is a circuit that can carry a grid tariff for its loadpoints
+type tariffCircuit interface {
+	GetTariffRef() string
+	GetParentRef() string
+}
+
+// loadpointTariffRef returns the loadpoint's own tariff reference, else the one of its nearest circuit with a tariff.
+// Circuits resolve from the stored config, so an edited tariff applies before a restart replaces the running circuits.
+func loadpointTariffRef(lp loadpoint.API) string {
+	if ref := lp.GetTariffRef(); ref != "" {
+		return ref
+	}
+	name := lp.GetCircuitRef()
+	for range config.Circuits().Devices() { // bounded, an edit may store a parent loop
+		dev, err := config.Circuits().ByName(name)
+		if name == "" || err != nil {
+			return ""
+		}
+		tc, ok := dev.Instance().(tariffCircuit)
+		if !ok {
+			return ""
+		}
+		if ref := tc.GetTariffRef(); ref != "" {
+			return ref
+		}
+		name = tc.GetParentRef()
+	}
+	return ""
+}
+
+// ownGridTariff returns the grid tariff of the loadpoint or its circuit, nil if none is set or available.
 func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
-	ref := lp.GetTariffRef()
+	ref := loadpointTariffRef(lp)
 	if ref == "" {
 		return nil
 	}
@@ -156,7 +186,7 @@ func (site *Site) ownGridTariff(lp loadpoint.API) api.Tariff {
 		return t
 	}
 	if _, loaded := site.missingTariffs.LoadOrStore(ref, true); !loaded {
-		site.log.WARN.Printf("loadpoint tariff %s not available, using grid tariff", ref)
+		site.log.WARN.Printf("tariff %s not available, using grid tariff", ref)
 	}
 	return nil
 }

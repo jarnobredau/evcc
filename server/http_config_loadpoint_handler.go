@@ -354,7 +354,7 @@ func updateLoadpointHandler(site site.API) http.HandlerFunc {
 
 		// the save already happened, a failed cleanup must not report it as failed
 		if ref, _ := configurable.Config().Other["tariff"].(string); ref != oldTariff {
-			if err := deleteLoadpointTariff(site, oldTariff, config.NameForID(id)); err != nil {
+			if err := deleteUnusedTariff(site, oldTariff, config.NameForID(id)); err != nil {
 				log.ERROR.Printf("delete loadpoint tariff %s: %v", oldTariff, err)
 			}
 		}
@@ -388,7 +388,7 @@ func deleteLoadpointHandler(site site.API) http.HandlerFunc {
 		// the tariff goes only once the loadpoint is gone, a failed delete must keep its price
 		tariffRef, _ := lp.Config().Other["tariff"].(string)
 		deleteTariff := func() {
-			if err := deleteLoadpointTariff(site, tariffRef, config.NameForID(id)); err != nil {
+			if err := deleteUnusedTariff(site, tariffRef, config.NameForID(id)); err != nil {
 				log.ERROR.Printf("delete loadpoint tariff %s: %v", tariffRef, err)
 			}
 		}
@@ -465,8 +465,8 @@ func validateTariffRef(ref string) error {
 	return nil
 }
 
-// deleteLoadpointTariff deletes a loadpoint's own tariff unless the site, another loadpoint or a combined tariff uses it
-func deleteLoadpointTariff(site site.API, ref, owner string) error {
+// deleteUnusedTariff deletes the tariff unless something else references it
+func deleteUnusedTariff(site site.API, ref, owner string) error {
 	if ref == "" || tariffInUse(ref, owner) {
 		return nil
 	}
